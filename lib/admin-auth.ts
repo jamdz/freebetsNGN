@@ -76,7 +76,7 @@ export function getAdminTokenHash(value?: string | null) { const payload = decod
 const BCRYPT_HASH_PATTERN = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/
 
 function stripSurroundingQuotes(value: string) {
-  const match = value.match(/^(['"])(.*)\1$/s)
+  const match = value.match(/^(['"])([\s\S]*)\1$/)
   return match ? match[2].trim() : value
 }
 
