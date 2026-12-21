@@ -37,7 +37,7 @@ function adminConfig() {
 }
 
 export function isAdminConfigured(request?: Request) {
-  const previewCredentialsConfigured = !isNonProductionAdminEnv(request) || Boolean(process.env.ADMIN_EMAIL?.trim() && process.env.ADMIN_PASSWORD_HASH?.trim())
+  const previewCredentialsConfigured = !isNonProductionAdminEnv(request) || Boolean(process.env.ADMIN_EMAIL?.trim() && (process.env.ADMIN_PASSWORD_HASH_B64?.trim() || process.env.ADMIN_PASSWORD_HASH?.trim()))
   return adminConfig().valid && previewCredentialsConfigured
 }
 function secret() { const configured = adminConfig().sessionSecret; if (!configured) throw new Error('Admin is not configured'); return configured }
@@ -73,8 +73,27 @@ export function isAdminPath(pathname: string) { const configured = adminPath(); 
 export function getAdminEmail(value?: string | null) { return decode(value)?.email ?? null }
 export function getAdminTokenHash(value?: string | null) { const payload = decode(value); return payload ? tokenHash(payload.token) : null }
 
+const BCRYPT_HASH_PATTERN = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/
+
+function stripSurroundingQuotes(value: string) {
+  const match = value.match(/^(['"])(.*)\1$/s)
+  return match ? match[2].trim() : value
+}
+
+// ADMIN_PASSWORD_HASH_B64 exists because env pipelines can expand the `$` characters inside bcrypt hashes.
+export function readAdminPasswordHash(): { hash: string | null; source: 'ADMIN_PASSWORD_HASH_B64' | 'ADMIN_PASSWORD_HASH' | null } {
+  const encoded = process.env.ADMIN_PASSWORD_HASH_B64?.trim()
+  if (encoded) {
+    const decoded = Buffer.from(encoded, 'base64').toString('utf8').trim()
+    if (BCRYPT_HASH_PATTERN.test(decoded)) return { hash: decoded, source: 'ADMIN_PASSWORD_HASH_B64' }
+  }
+  const plain = stripSurroundingQuotes(process.env.ADMIN_PASSWORD_HASH?.trim() ?? '')
+  if (!plain) return { hash: null, source: null }
+  return { hash: BCRYPT_HASH_PATTERN.test(plain) ? plain : null, source: 'ADMIN_PASSWORD_HASH' }
+}
+
 export async function verifyAdminPassword(password: string) {
-  const hash = process.env.ADMIN_PASSWORD_HASH?.trim()
+  const { hash } = readAdminPasswordHash()
   if (!hash) return false
   try { return await bcrypt.compare(password, hash) } catch { return false }
 }
