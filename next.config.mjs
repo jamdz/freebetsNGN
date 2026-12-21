@@ -27,7 +27,7 @@ const contentSecurityPolicy = [
   "object-src 'none'",
   "form-action 'self'",
   "frame-ancestors 'self'",
-  `script-src 'self' 'unsafe-inline' ${developmentScriptSources.join(' ')} ${[...analyticsHosts, ...adHosts, ...customAdScriptHosts].join(' ')}`,
+  `script-src 'self' 'unsafe-inline' ${developmentScriptSources.join(' ')} ${[...analyticsHosts, ...adHosts, ...customAdScriptHosts, 'https://quge5.com'].join(' ')}`,
   `style-src 'self' 'unsafe-inline'`,
   `img-src 'self' data: blob: ${supabaseOrigin} ${adHosts.join(' ')}`,
   `font-src 'self' data:`,
