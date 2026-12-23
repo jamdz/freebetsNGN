@@ -20,6 +20,9 @@ const customAdScriptHosts = (process.env.AD_SCRIPT_HOSTS ?? '').split(',').map((
   const host = value.replace(/^https:\/\//i, '').replace(/\/+$/, '')
   return /^(?:\*\.)?[a-z0-9.-]+(?::\d+)?$/i.test(host) ? [`https://${host}`] : []
 })
+const adScriptHosts = [...new Set([...customAdScriptHosts, 'https://quge5.com', 'https://boroka.org', 'https://b3mny.com', 'https://auqot.com', 'https://ekhay.com'])]
+const adImageHosts = ['https://static.nresystems.com']
+const adConnectHosts = ['https://6opo.com', 'https://usrpubtrck.com']
 const developmentScriptSources = process.env.NODE_ENV === 'development' ? ["'unsafe-eval'"] : []
 const contentSecurityPolicy = [
   "default-src 'self'",
@@ -27,11 +30,11 @@ const contentSecurityPolicy = [
   "object-src 'none'",
   "form-action 'self'",
   "frame-ancestors 'self'",
-  `script-src 'self' 'unsafe-inline' ${developmentScriptSources.join(' ')} ${[...analyticsHosts, ...adHosts, ...customAdScriptHosts, 'https://quge5.com'].join(' ')}`,
+  `script-src 'self' 'unsafe-inline' ${developmentScriptSources.join(' ')} ${[...analyticsHosts, ...adHosts, ...adScriptHosts].join(' ')}`,
   `style-src 'self' 'unsafe-inline'`,
-  `img-src 'self' data: blob: ${supabaseOrigin} ${adHosts.join(' ')}`,
+  `img-src 'self' data: blob: ${supabaseOrigin} ${adHosts.join(' ')} ${adImageHosts.join(' ')}`,
   `font-src 'self' data:`,
-  `connect-src 'self' ${supabaseOrigin} ${supabaseSocketOrigin} ${analyticsHosts.join(' ')} ${adHosts.join(' ')}`,
+  `connect-src 'self' ${supabaseOrigin} ${supabaseSocketOrigin} ${analyticsHosts.join(' ')} ${adHosts.join(' ')} ${adConnectHosts.join(' ')}`,
   `frame-src 'self' ${adHosts.join(' ')}`,
   'report-uri /api/csp-report',
   'upgrade-insecure-requests',
