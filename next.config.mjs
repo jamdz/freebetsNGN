@@ -20,7 +20,7 @@ const customAdScriptHosts = (process.env.AD_SCRIPT_HOSTS ?? '').split(',').map((
   const host = value.replace(/^https:\/\//i, '').replace(/\/+$/, '')
   return /^(?:\*\.)?[a-z0-9.-]+(?::\d+)?$/i.test(host) ? [`https://${host}`] : []
 })
-const adScriptHosts = [...new Set([...customAdScriptHosts, 'https://quge5.com', 'https://boroka.org'])]
+const adScriptHosts = [...new Set([...customAdScriptHosts, 'https://quge5.com', 'https://boroka.org', 'https://b3mny.com', 'https://auqot.com', 'https://ekhay.com'])]
 const adImageHosts = ['https://static.nresystems.com']
 const adConnectHosts = ['https://6opo.com', 'https://usrpubtrck.com']
 const developmentScriptSources = process.env.NODE_ENV === 'development' ? ["'unsafe-eval'"] : []
