@@ -70,4 +70,4 @@ export async function proxy(request: NextRequest) {
   return response
 }
 
-export const config = { matcher: ['/((?!_next|favicon.ico).*)'] }
+export const config = { matcher: ['/((?!_next|favicon.ico|robots.txt|sitemap.xml|manifest.webmanifest|.*\\.(?:svg|png|jpg|jpeg|webp|gif|ico|txt|js|css|html)$).*)'] }

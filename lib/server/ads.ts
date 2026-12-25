@@ -151,7 +151,7 @@ export function publicAdConfig(settings: AdSettings, page: AdPage, consent: bool
       popunder,
       popunderFrequencyMinutes: settings.popunder.frequencyMinutes,
       popunderPages: settings.popunder.pages.filter((allowedPage) => !PUBLIC_FORM_AD_LIMITS.pages.includes(allowedPage as typeof PUBLIC_FORM_AD_LIMITS.pages[number])),
-      adcash: !isFormPage && adcash.enabled && adcash.format && adcash.zoneId && adcash.allowedPages.includes(page)
+      adcash: page === 'Earn' && adcash.enabled && adcash.format && adcash.zoneId && adcash.allowedPages.includes(page)
         ? { format: adcash.format, zoneId: adcash.zoneId }
         : null,
     },

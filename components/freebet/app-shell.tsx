@@ -47,7 +47,7 @@ export function AppShell({ children, adsEnabled = true }: { children: React.Reac
               <span className="text-sm font-semibold text-amber-200">{formatNaira(user?.rewardBalanceNaira ?? 0)}</span>
             </div>
             <Button aria-label="Notifications" variant="ghost" size="icon"><Bell /></Button>
-            <Link href="/spin" aria-label="Open spin the wheel" className="hidden text-sm font-semibold text-primary hover:text-foreground sm:inline">Spin</Link><Link href="/referrals" aria-label="Open referral hub" className="hidden text-sm font-semibold text-muted-foreground hover:text-foreground sm:inline">Earn</Link><Link href="/profile" aria-label="Open profile" className="flex size-9 items-center justify-center rounded-full border border-primary/40 bg-primary/15 font-display text-xs font-bold text-primary">{initials}</Link>
+            <Link href="/spin" aria-label="Open spin the wheel" className="hidden text-sm font-semibold text-primary hover:text-foreground sm:inline">Spin</Link><Link href="/earn" aria-label="Open earn page" className="hidden text-sm font-semibold text-muted-foreground hover:text-foreground sm:inline">Earn</Link><Link href="/profile" aria-label="Open profile" className="flex size-9 items-center justify-center rounded-full border border-primary/40 bg-primary/15 font-display text-xs font-bold text-primary">{initials}</Link>
           </div>
         </div>
       </header>
