@@ -105,7 +105,11 @@ export function AdManager({ children }: { children: React.ReactNode }) {
       const run = adcash.format === 'autotag' ? api?.runAutoTag : api?.runPop
       if (typeof run !== 'function') return
       browserWindow.__freebetAdcashZoneStarted = true
-      run.call(api, { zoneId: adcash.zoneId })
+      try {
+        run.call(api, { zoneId: adcash.zoneId })
+      } catch (e) {
+        console.warn('[ads] Adcash zone init failed', e)
+      }
     }
     let script = document.getElementById('aclib') as HTMLScriptElement | null
     if (!script) {
@@ -113,6 +117,9 @@ export function AdManager({ children }: { children: React.ReactNode }) {
       script.id = 'aclib'
       script.src = 'https://acscdn.com/script/aclib.js'
       script.async = true
+      script.addEventListener('error', () => {
+        console.warn('[ads] Adcash library failed to load (CSP, network or blocker)')
+      }, { once: true })
       document.head.append(script)
     }
     if (browserWindow.aclib) {
