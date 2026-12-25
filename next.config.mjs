@@ -21,7 +21,7 @@ const customAdScriptHosts = (process.env.AD_SCRIPT_HOSTS ?? '').split(',').map((
   return /^(?:\*\.)?[a-z0-9.-]+(?::\d+)?$/i.test(host) ? [`https://${host}`] : []
 })
 const adScriptHosts = [...new Set([...customAdScriptHosts, 'https://quge5.com', 'https://boroka.org', 'https://b3mny.com', 'https://auqot.com', 'https://ekhay.com'])]
-const adImageHosts = ['https://static.nresystems.com']
+const adImageHosts = ['https://static.nresystems.com', 'https://aichouphaugn.com', 'https://cdn.bittenjuxtaposition.com']
 // TEMPORARY Option A test: replace with scoped CSP (Option B)
 const adConnectHosts = [
   'https://6opo.com',
@@ -36,6 +36,8 @@ const adConnectHosts = [
   'https://yamaexchange.com',
   'https://e2ertt.com',
   'https://cdn.show-sb.com',
+  'https://aichouphaugn.com',
+  'https://cdn.bittenjuxtaposition.com',
 ]
 const developmentScriptSources = process.env.NODE_ENV === 'development' ? ["'unsafe-eval'"] : []
 const contentSecurityPolicy = [
@@ -52,6 +54,7 @@ const contentSecurityPolicy = [
   `frame-src 'self' ${adHosts.join(' ')}`,
   // TEMPORARY Option A test: replace with scoped CSP (Option B)
   "worker-src 'self' blob:",
+  "media-src 'self' https://cdn.bittenjuxtaposition.com",
   'report-uri /api/csp-report',
   'upgrade-insecure-requests',
 ].join('; ')
