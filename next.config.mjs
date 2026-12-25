@@ -22,7 +22,21 @@ const customAdScriptHosts = (process.env.AD_SCRIPT_HOSTS ?? '').split(',').map((
 })
 const adScriptHosts = [...new Set([...customAdScriptHosts, 'https://quge5.com', 'https://boroka.org', 'https://b3mny.com', 'https://auqot.com', 'https://ekhay.com'])]
 const adImageHosts = ['https://static.nresystems.com']
-const adConnectHosts = ['https://6opo.com', 'https://usrpubtrck.com']
+// TEMPORARY Option A test: replace with scoped CSP (Option B)
+const adConnectHosts = [
+  'https://6opo.com',
+  'https://usrpubtrck.com',
+  'https://my.rtmark.net',
+  'https://auqot.com',
+  'https://inkvm.com',
+  'https://jmosl.com',
+  'https://094kk.com',
+  'https://zdzhk.com',
+  'https://dawac.com',
+  'https://yamaexchange.com',
+  'https://e2ertt.com',
+  'https://cdn.show-sb.com',
+]
 const developmentScriptSources = process.env.NODE_ENV === 'development' ? ["'unsafe-eval'"] : []
 const contentSecurityPolicy = [
   "default-src 'self'",
@@ -36,6 +50,8 @@ const contentSecurityPolicy = [
   `font-src 'self' data:`,
   `connect-src 'self' ${supabaseOrigin} ${supabaseSocketOrigin} ${analyticsHosts.join(' ')} ${adHosts.join(' ')} ${adConnectHosts.join(' ')}`,
   `frame-src 'self' ${adHosts.join(' ')}`,
+  // TEMPORARY Option A test: replace with scoped CSP (Option B)
+  "worker-src 'self' blob:",
   'report-uri /api/csp-report',
   'upgrade-insecure-requests',
 ].join('; ')
