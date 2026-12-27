@@ -1,8 +1,20 @@
 import { NextResponse } from 'next/server'
 import { cookies } from 'next/headers'
 import { readAdSettings, publicAdConfig, resolvePage } from '@/lib/server/ads'
+import { isAdFrameTokenEnabled, signAdFrameToken } from '@/lib/server/ad-frame-token'
 
 export const dynamic = 'force-dynamic'
+
+function adFrameOrigin() {
+  try {
+    const url = new URL(process.env.AD_FRAME_ORIGIN ?? '')
+    return url.protocol === 'https:' && !url.username && !url.password ? url.origin : null
+  } catch { return null }
+}
+
+function adFrameUrl(origin: string, page: string, index: number) {
+  return `${origin}/ad-frame?page=${encodeURIComponent(page)}&slot=${index}&t=${signAdFrameToken({ page, slot: String(index) })}`
+}
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams
@@ -15,7 +27,12 @@ export async function GET(request: Request) {
   const consent = (await cookies()).get('freebet_ads_consent')?.value === 'accepted'
   try {
     const settings = await readAdSettings()
-    return NextResponse.json(publicAdConfig(settings, page, consent, surface), { headers: { 'Cache-Control': 'private, no-store' } })
+    const config = publicAdConfig(settings, page, consent, surface)
+    const origin = consent && isAdFrameTokenEnabled() ? adFrameOrigin() : null
+    const body = origin && config.slots.length > 0
+      ? { ...config, slots: config.slots.map((slot) => ({ ...slot, frameUrl: adFrameUrl(origin, page, slot.index) })) }
+      : config
+    return NextResponse.json(body, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch {
     return NextResponse.json({ page, consent, enabled: false, previewMode: false, slots: [], smartlink: null }, { headers: { 'Cache-Control': 'private, no-store' } })
   }
