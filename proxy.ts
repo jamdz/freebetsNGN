@@ -34,8 +34,20 @@ async function inactiveAccountResponse(userId: string) {
   }
 }
 
+function adFrameHost() {
+  try {
+    const url = new URL(process.env.AD_FRAME_ORIGIN ?? '')
+    return url.protocol === 'https:' && !url.username && !url.password ? url.host.toLowerCase() : null
+  } catch { return null }
+}
+
 export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname
+  const restrictedHost = adFrameHost()
+  if (restrictedHost && (request.headers.get('host') ?? request.nextUrl.host).toLowerCase() === restrictedHost) {
+    if (pathname !== '/ad-frame') return new NextResponse('Not Found', { status: 404 })
+    return NextResponse.next()
+  }
   const configuredPath = process.env.ADMIN_PATH?.trim()
   const adminPath = configuredPath ? `/${configuredPath.replace(/^\/+|\/+$/g, '')}` : null
   if (pathname === '/admin' || pathname.startsWith('/admin/') || pathname === '/console-internal' || pathname.startsWith('/console-internal/')) return new NextResponse('Not Found', { status: 404 })

@@ -5,8 +5,9 @@ import { useEffect, useMemo, useState } from 'react'
 import useSWR from 'swr'
 import { adPageFromPath, type AdNetwork, type AdPage, type AdPosition, type AdSize } from '@/lib/ad-settings'
 import { useAdConsent } from '@/components/ads/AdSlot'
+import { adFrameSandbox, isAdFrameMessageOrigin } from '@/lib/ad-frame-client'
 
-type SlotConfig = { position: AdPosition; network: AdNetwork; size: AdSize; index: number }
+type SlotConfig = { position: AdPosition; network: AdNetwork; size: AdSize; index: number; frameUrl?: string }
 type AdcashConfig = { format: 'autotag' | 'pop'; zoneId: string }
 type AdcashWindow = Window & {
   aclib?: { runAutoTag?: (options: { zoneId: string }) => void; runPop?: (options: { zoneId: string }) => void }
@@ -22,11 +23,12 @@ const sizes: Record<AdSize, { width: number; height: number }> = { '320x100': { 
 
 function AdFrame({ slot, pathname, page, previewMode }: { slot: SlotConfig; pathname: string; page: AdPage; previewMode: boolean }) {
   const dimensions = sizes[slot.size]
+  const src = slot.frameUrl ?? `/ad-frame?page=${encodeURIComponent(page)}&slot=${slot.index}`
   return <div className="mx-auto flex w-full max-w-3xl flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl border border-border/60 bg-card/40 px-3 py-3" style={{ minHeight: slot.size === 'native' ? 102 : dimensions.height + 42 }} aria-label="Advertisement placement">
     <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">Advertisement</span>
     {previewMode
       ? <div aria-hidden="true" className="flex w-full max-w-full items-center justify-center rounded-xl border border-dashed border-border/70 bg-background/60 px-4 text-center text-xs text-muted-foreground" style={{ height: slot.size === 'native' ? 60 : dimensions.height }}>{`Preview mode · ${slot.network} · ${slot.size}`}</div>
-      : <iframe key={pathname} data-page={page} data-slot={slot.index} data-size={slot.size} title="Advertisement" src={`/ad-frame?page=${encodeURIComponent(page)}&slot=${slot.index}`} width={slot.size === 'native' ? undefined : dimensions.width} height={slot.size === 'native' ? 60 : dimensions.height} style={slot.size === 'native' ? { width: '100%', height: 60 } : undefined} loading="lazy" className="max-w-full rounded-xl border-0" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" />}
+      : <iframe key={pathname} data-page={page} data-slot={slot.index} data-size={slot.size} title="Advertisement" src={src} width={slot.size === 'native' ? undefined : dimensions.width} height={slot.size === 'native' ? 60 : dimensions.height} style={slot.size === 'native' ? { width: '100%', height: 60 } : undefined} loading="lazy" className="max-w-full rounded-xl border-0" sandbox={adFrameSandbox(src)} />}
   </div>
 }
 
@@ -44,7 +46,7 @@ export function AdManager({ children }: { children: React.ReactNode }) {
       const message = event.data
       if (!message || message.type !== 'freebet-ad-height' || message.size !== 'native' || typeof message.page !== 'string' || typeof message.slot !== 'string' || typeof message.height !== 'number') return
       const frame = Array.from(document.querySelectorAll<HTMLIFrameElement>('iframe[data-page][data-slot]')).find((item) => item.contentWindow === event.source && item.dataset.page === message.page && item.dataset.slot === message.slot && item.dataset.size === 'native')
-      if (frame) frame.style.height = `${Math.max(60, Math.min(600, message.height))}px`
+      if (frame && isAdFrameMessageOrigin(frame.src, event.origin)) frame.style.height = `${Math.max(60, Math.min(600, message.height))}px`
     }
     window.addEventListener('message', resizeNativeAd)
     return () => window.removeEventListener('message', resizeNativeAd)
