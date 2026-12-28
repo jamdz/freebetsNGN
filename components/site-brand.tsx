@@ -20,11 +20,11 @@ const sizes = {
   lg: { image: 44, mark: 'size-11 rounded-2xl text-xl', name: 'text-xl' },
 } as const
 
-export function BrandMark({ size = 'md', showName = false }: { size?: 'sm' | 'md' | 'lg'; showName?: boolean }) {
+export function BrandMark({ size = 'md', showName = false, nameClassName = '' }: { size?: 'sm' | 'md' | 'lg'; showName?: boolean; nameClassName?: string }) {
   const { siteName, logoUrl } = useSiteBrand()
   const dimensions = sizes[size]
   return <span className="inline-flex shrink-0 items-center gap-2">
     {logoUrl ? <img src={logoUrl} alt={siteName} width={dimensions.image} height={dimensions.image} className="object-contain" loading="eager" /> : <span aria-hidden="true" className={`flex shrink-0 items-center justify-center bg-primary font-display font-black text-primary-foreground ${dimensions.mark}`}>F</span>}
-    {showName && <span className={`font-display font-bold tracking-tight ${dimensions.name}`}>{siteName}</span>}
+    {showName && <span className={`font-display font-bold tracking-tight ${dimensions.name} ${nameClassName}`}>{siteName}</span>}
   </span>
 }

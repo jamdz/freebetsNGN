@@ -3,6 +3,7 @@
 import { Bell, Gift, Home, ListChecks, Medal, UserRound, WalletCards } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
+import useSWR from 'swr'
 import { Button } from '@/components/ui/button'
 import { formatNaira } from '@/lib/format'
 import { NAV_ITEMS } from '@/lib/config'
@@ -13,10 +14,20 @@ import { AdManager } from '@/components/ads/AdManager'
 const navIcons = { Home, Fixtures: ListChecks, Leaderboard: Medal, Rewards: Gift, Profile: UserRound }
 const navRoutes = { Home: '/home', Fixtures: '/fixtures', Leaderboard: '/leaderboard', Rewards: '/rewards', Profile: '/profile' }
 
+type WalletBalance = { available: number }
+
+async function fetchWalletBalance(url: string): Promise<WalletBalance> {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error('Unable to load wallet balance')
+  return response.json()
+}
+
 export function AppShell({ children, adsEnabled = true }: { children: React.ReactNode; adsEnabled?: boolean }) {
   const pathname = usePathname()
   const { user } = useAuth()
   const { siteName } = useSiteBrand()
+  const { data: wallet } = useSWR(user ? '/api/wallet/balance' : null, fetchWalletBalance)
+  const walletBalance = typeof wallet?.available === 'number' ? wallet.available : user?.rewardBalanceNaira
   const initials = (user?.nickname || 'Player').slice(0, 2).toUpperCase()
 
   return (
@@ -24,7 +35,7 @@ export function AppShell({ children, adsEnabled = true }: { children: React.Reac
       <header className="sticky top-0 z-40 border-b border-border/60 bg-background/95 backdrop-blur">
         <div className="mx-auto flex min-h-16 max-w-6xl items-center gap-3 px-4">
           <Link href="/home" className="flex shrink-0 items-center gap-2" aria-label={siteName}>
-            <BrandMark size="md" showName />
+            <BrandMark size="md" showName nameClassName="hidden sm:inline" />
           </Link>
 
           <nav aria-label="Primary navigation" className="hidden min-w-0 flex-1 items-center gap-0 md:flex">
@@ -42,10 +53,14 @@ export function AppShell({ children, adsEnabled = true }: { children: React.Reac
           </nav>
 
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            <div className="hidden items-center gap-2 rounded-full border border-amber-300/20 bg-amber-300/8 px-3 py-1.5 xl:flex">
-              <WalletCards className="size-4 text-amber-300" />
-              <span className="text-sm font-semibold text-amber-200">{formatNaira(user?.rewardBalanceNaira ?? 0)}</span>
-            </div>
+            <Link
+              href="/rewards"
+              aria-label={walletBalance === undefined ? 'Wallet balance unavailable. Open rewards' : `Wallet balance ${formatNaira(walletBalance)}. Open rewards`}
+              className="flex shrink-0 items-center gap-1.5 rounded-full border border-amber-300/20 bg-amber-300/8 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-300/15 sm:gap-2 sm:px-3 sm:text-sm"
+            >
+              <WalletCards className="size-4 shrink-0 text-amber-300" />
+              <span className="tabular-nums">{walletBalance === undefined ? '—' : formatNaira(walletBalance)}</span>
+            </Link>
             <Button aria-label="Notifications" variant="ghost" size="icon"><Bell /></Button>
             <Link href="/spin" aria-label="Open spin the wheel" className="hidden text-sm font-semibold text-primary hover:text-foreground sm:inline">Spin</Link><Link href="/earn" aria-label="Open earn page" className="hidden text-sm font-semibold text-muted-foreground hover:text-foreground sm:inline">Earn</Link><Link href="/profile" aria-label="Open profile" className="flex size-9 items-center justify-center rounded-full border border-primary/40 bg-primary/15 font-display text-xs font-bold text-primary">{initials}</Link>
           </div>
