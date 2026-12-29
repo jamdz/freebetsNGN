@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireAdminApi, verifyAdminPasswordForRequest } from '@/lib/admin-api'
 
-const keys = ['minAirtimeNaira', 'minCashNaira', 'cashFeeNaira', 'bankAccountChangeCooldownDays', 'minAccountAgeDays', 'paused', 'bankEnabled', 'requireEmailVerified', 'requirePhoneVerified', 'perUserDailyLimitNaira', 'dailyCashCapNaira'] as const
+const keys = ['minAirtimeNaira', 'minCashNaira', 'cashFeeNaira', 'bankAccountChangeCooldownDays', 'minAccountAgeDays', 'paused', 'bankEnabled', 'tronEnabled', 'requireEmailVerified', 'requirePhoneVerified', 'perUserDailyLimitNaira', 'dailyCashCapNaira'] as const
 const schema = z.object(Object.fromEntries(keys.map((key) => [key, z.union([z.number().nonnegative(), z.boolean()]).optional()])) as any)
 
 export async function GET() {

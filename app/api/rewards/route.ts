@@ -3,6 +3,8 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { buildPagination, parsePagination } from '@/lib/admin-pagination'
 import { parseWalletSummary } from '@/lib/wallet'
+import { getTronNetwork, isTronTestnet } from '@/lib/server/tron/config'
+import { loadTronSettings, resolveTronRate } from '@/lib/server/tron/rates'
 
 export async function GET(request: Request) {
   const supabase = await createClient()
@@ -41,6 +43,35 @@ export async function GET(request: Request) {
 
   const saved = bank.data ? { ...bank.data, account_number: `••••${String(bank.data.account_number).slice(-4)}` } : null
   const ruleData: any = rules.data?.withdrawal_rules ?? {}
+
+  let tron: { enabled: boolean; network: 'nile' | 'mainnet' | null; testnet: boolean; rate: { ngn_per_trx_micro: number; usd_per_trx_micro: number | null; source: string; at: string } | null; error?: string } = { enabled: false, network: null, testnet: false, rate: null }
+  if (ruleData.tronEnabled === true) {
+    try {
+      const network = getTronNetwork()
+      const settings = await loadTronSettings(admin)
+      if (!settings) {
+        tron = { enabled: false, network, testnet: isTronTestnet(), rate: null, error: 'TRX withdrawals are temporarily unavailable.' }
+      } else {
+        const resolved = await resolveTronRate(admin, settings, { allowFetch: true })
+        tron = 'error' in resolved
+          ? { enabled: true, network, testnet: isTronTestnet(), rate: null, error: resolved.error }
+          : {
+              enabled: true,
+              network,
+              testnet: isTronTestnet(),
+              rate: {
+                ngn_per_trx_micro: Number(resolved.rate.ngnPerTrxMicro),
+                usd_per_trx_micro: resolved.rate.usdPerTrxMicro === null ? null : Number(resolved.rate.usdPerTrxMicro),
+                source: resolved.rate.source,
+                at: resolved.rate.at,
+              },
+            }
+      }
+    } catch {
+      tron = { enabled: false, network: null, testnet: false, rate: null, error: 'TRX withdrawals are temporarily unavailable.' }
+    }
+  }
+
   const parsedSummary = parseWalletSummary(summary.data)
   const sum = parsedSummary ? { ...(summary.data as Record<string, unknown>), available: parsedSummary.available, available_promo: parsedSummary.availablePromo, pending: parsedSummary.pending } : (summary.data ?? {})
   const byType = parsedSummary?.byType ?? {}
@@ -55,8 +86,10 @@ export async function GET(request: Request) {
       bankAccountChangeCooldownDays: ruleData.bankAccountChangeCooldownDays ?? 0,
       paused: ruleData.paused ?? false,
       bankEnabled: ruleData.bankEnabled ?? false,
+      tronEnabled: ruleData.tronEnabled ?? false,
       requireEmailVerified: ruleData.requireEmailVerified ?? false,
     },
+    tron,
     bank_account: saved,
     history: {
       rows: (ledger.data ?? []).map((row) => ({ ...row, description: row.note, reference: row.source_reference })),
