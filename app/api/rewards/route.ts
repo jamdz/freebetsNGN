@@ -23,7 +23,7 @@ export async function GET(request: Request) {
 
   let ledgerQuery = admin
     .from('wallet_ledger')
-    .select('id,created_at,type,amount_naira,status,available_at,description,reference', { count: 'exact' })
+    .select('id,created_at,type,amount_naira,status,available_at,note,source_reference', { count: 'exact' })
     .eq('user_id', user.id)
     .order('created_at', { ascending: false })
     .range(from, to)
@@ -33,9 +33,9 @@ export async function GET(request: Request) {
     admin.rpc('wallet_summary', { p_user_id: user.id }),
     admin.rpc('is_user_qualified', { p_user_id: user.id }),
     admin.from('app_config').select('withdrawal_rules').eq('id', true).maybeSingle(),
-    admin.from('bank_accounts').select('bank_name,account_number,account_name,verified,updated_at').eq('user_id', user.id).maybeSingle(),
+    admin.from('bank_accounts').select('bank_name,account_number,account_name,changed_at').eq('user_id', user.id).maybeSingle(),
     ledgerQuery,
-    admin.from('withdrawals').select('id,method,amount,fee,status,reference,created_at,reason,expected_at', { count: 'exact' }).eq('user_id', user.id).order('created_at', { ascending: false }).range(from, to),
+    admin.from('withdrawals').select('id,method,amount_naira,fee_naira,status,reference,created_at,reject_reason,processed_at', { count: 'exact' }).eq('user_id', user.id).order('created_at', { ascending: false }).range(from, to),
   ])
   if (ledger.error || withdrawals.error || bank.error || rules.error || summary.error || qualified.error) return NextResponse.json({ error: 'Unable to load rewards' }, { status: 500 })
 
@@ -58,8 +58,14 @@ export async function GET(request: Request) {
       requireEmailVerified: ruleData.requireEmailVerified ?? false,
     },
     bank_account: saved,
-    history: { rows: ledger.data ?? [], pagination: buildPagination(page, pageSize, ledger.count ?? 0) },
-    withdrawals: { rows: withdrawals.data ?? [], pagination: buildPagination(page, pageSize, withdrawals.count ?? 0) },
+    history: {
+      rows: (ledger.data ?? []).map((row) => ({ ...row, description: row.note, reference: row.source_reference })),
+      pagination: buildPagination(page, pageSize, ledger.count ?? 0),
+    },
+    withdrawals: {
+      rows: (withdrawals.data ?? []).map((row) => ({ ...row, amount: row.amount_naira, fee: row.fee_naira, reason: row.reject_reason, expected_at: null })),
+      pagination: buildPagination(page, pageSize, withdrawals.count ?? 0),
+    },
     source_cards: sourceCards,
   })
 }
