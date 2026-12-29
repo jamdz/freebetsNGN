@@ -1,6 +1,7 @@
 {
   "crons": [
     { "path": "/api/cron/qualification", "schedule": "0 2 * * *" },
-    { "path": "/api/cron/wallet-release", "schedule": "0 3 * * *" }
+    { "path": "/api/cron/wallet-release", "schedule": "0 3 * * *" },
+    { "path": "/api/cron/tron-payouts", "schedule": "*/15 * * * *" }
   ]
 }

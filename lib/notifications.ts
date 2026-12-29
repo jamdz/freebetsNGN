@@ -4,7 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { sendEmail } from '@/lib/providers/email'
 import { getSiteSettings } from '@/lib/server/site-content'
 
-export const NOTIFICATION_EVENTS = ['withdrawal_airtime_sent', 'withdrawal_airtime_rejected', 'withdrawal_bank_paid', 'withdrawal_bank_rejected', 'account_suspended', 'account_banned', 'account_reactivated', 'spin_win', 'prize_won', 'referral_credit'] as const
+export const NOTIFICATION_EVENTS = ['withdrawal_airtime_sent', 'withdrawal_airtime_rejected', 'withdrawal_bank_paid', 'withdrawal_bank_rejected', 'withdrawal_tron_new_address', 'withdrawal_tron_sent', 'withdrawal_tron_rejected', 'withdrawal_tron_failed', 'account_suspended', 'account_banned', 'account_reactivated', 'spin_win', 'prize_won', 'referral_credit'] as const
 export type NotificationEvent = typeof NOTIFICATION_EVENTS[number]
 export const TEMPLATE_VARIABLES = ['nickname', 'amount', 'reference', 'reason', 'rank', 'date', 'link', 'siteName'] as const
 const variablePattern = /\{([a-zA-Z][a-zA-Z0-9_]*)\}/g

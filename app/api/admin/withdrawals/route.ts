@@ -35,7 +35,14 @@ export async function GET(request: Request) {
   ])
   if (listResult.error || sentResult.error || failedResult.error) return serverError()
 
-  const rows = (listResult.data ?? []).map((row) => ({ ...row, amount: row.amount_naira, fee: row.fee_naira }))
+  const tronIds = (listResult.data ?? []).filter((row) => row.method === 'tron').map((row) => row.id as string)
+  const tronItems = new Map<string, { status: string; review_reason: string | null }>()
+  if (tronIds.length) {
+    const { data: items } = await auth.supabase.from('tron_payout_items').select('withdrawal_id,status,review_reason').in('withdrawal_id', tronIds)
+    for (const item of items ?? []) tronItems.set(item.withdrawal_id as string, { status: item.status as string, review_reason: (item.review_reason as string | null) ?? null })
+  }
+
+  const rows = (listResult.data ?? []).map((row) => ({ ...row, amount: row.amount_naira, fee: row.fee_naira, tron_item: tronItems.get(row.id as string) ?? null }))
   const sent = aggregateAmounts(sentResult.data ?? [])
   const failed = aggregateAmounts(failedResult.data ?? [])
   const summary = {
@@ -43,13 +50,15 @@ export async function GET(request: Request) {
     pending_airtime_sum: rows.filter((row) => row.method === 'airtime' && row.status === 'pending').reduce((total, row) => total + Number(row.amount), 0),
     pending_bank_count: rows.filter((row) => row.method === 'bank' && row.status === 'pending').length,
     pending_bank_sum: rows.filter((row) => row.method === 'bank' && row.status === 'pending').reduce((total, row) => total + Number(row.amount), 0),
+    pending_tron_count: rows.filter((row) => row.method === 'tron' && row.status === 'pending').length,
+    pending_tron_sum: rows.filter((row) => row.method === 'tron' && row.status === 'pending').reduce((total, row) => total + Number(row.amount), 0),
     sent_today_count: sent.count,
     sent_today_sum: sent.sum,
     failed_today_count: failed.count,
     failed_today_sum: failed.sum,
   }
 
-  return NextResponse.json({ withdrawals: rows, summary, payout_modes: { airtime: 'Coming with the API configuration update', bank: 'manual' }, pagination: buildPagination(page, pageSize, listResult.count ?? 0) })
+  return NextResponse.json({ withdrawals: rows, summary, payout_modes: { airtime: 'Coming with the API configuration update', bank: 'manual', tron: 'TRX (TRON) — approve, then send' }, pagination: buildPagination(page, pageSize, listResult.count ?? 0) })
 }
 
 export async function POST() {

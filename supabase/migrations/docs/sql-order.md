@@ -12,5 +12,6 @@ Apply the migration files in this order:
 8. `20261028000000_money_features.sql`
 9. `20261029000000_admin_config_tables.sql`
 10. `20261030000000_rate_limits_and_storage.sql`
+11. `20261229000000_tron_payouts.sql` — TRX (TRON) payouts: adds `withdrawals.method = 'tron'`, the `tron_payout_*` / `tron_blocked_addresses` tables, the TRX email templates, and replaces `create_withdrawal` so it accepts `'tron'`. Apply it manually; the app degrades to "TRX withdrawals are temporarily unavailable" until it is applied.
 
-The last three SQL files are listed for order tracking only and are intentionally not included here.
+The files numbered 8–10 are listed for order tracking only and are intentionally not included here.
