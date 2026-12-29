@@ -9,8 +9,8 @@ function getLagosTodayRange(now = new Date()) {
   return { start: start.toISOString(), end: new Date(start.getTime() + 24 * 60 * 60 * 1000).toISOString() }
 }
 
-function aggregateAmounts(rows: Array<{ amount: number | string }>) {
-  return { count: rows.length, sum: rows.reduce((total, row) => total + Number(row.amount ?? 0), 0) }
+function aggregateAmounts(rows: Array<{ amount_naira: number | string }>) {
+  return { count: rows.length, sum: rows.reduce((total, row) => total + Number(row.amount_naira ?? 0), 0) }
 }
 
 export async function GET(request: Request) {
@@ -23,19 +23,19 @@ export async function GET(request: Request) {
   const status = params.get('status')
   const q = params.get('q')?.replace(/[%,*]/g, '').trim()
   const { start, end } = getLagosTodayRange()
-  let query = auth.supabase.from('withdrawals').select('id,method,amount,fee,status,reference,created_at,source_breakdown,bank_name,account_number,account_name,network,phone_number,user:profiles!withdrawals_user_id_fkey(nickname,email)', { count: 'exact' }).order('created_at', { ascending: false }).range(from, to)
+  let query = auth.supabase.from('withdrawals').select('id,method,amount_naira,fee_naira,status,reference,created_at,source_breakdown,bank_name,account_number,account_name,network,phone,user:profiles!withdrawals_user_id_fkey(nickname,email)', { count: 'exact' }).order('created_at', { ascending: false }).range(from, to)
   if (method) query = query.eq('method', method.toLowerCase())
   if (status) query = query.eq('status', status.toLowerCase())
   if (q) query = query.or(`reference.ilike.%${q}%`)
 
   const [listResult, sentResult, failedResult] = await Promise.all([
     query,
-    auth.supabase.from('withdrawals').select('amount').eq('status', 'sent').gte('processed_at', start).lt('processed_at', end),
-    auth.supabase.from('withdrawals').select('amount').eq('status', 'failed').gte('processed_at', start).lt('processed_at', end),
+    auth.supabase.from('withdrawals').select('amount_naira').eq('status', 'sent').gte('processed_at', start).lt('processed_at', end),
+    auth.supabase.from('withdrawals').select('amount_naira').eq('status', 'failed').gte('processed_at', start).lt('processed_at', end),
   ])
   if (listResult.error || sentResult.error || failedResult.error) return serverError()
 
-  const rows = listResult.data ?? []
+  const rows = (listResult.data ?? []).map((row) => ({ ...row, amount: row.amount_naira, fee: row.fee_naira }))
   const sent = aggregateAmounts(sentResult.data ?? [])
   const failed = aggregateAmounts(failedResult.data ?? [])
   const summary = {
