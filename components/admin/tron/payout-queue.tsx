@@ -1,13 +1,14 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { AdminPasswordDialog } from '@/components/admin/admin-password-dialog'
 import { formatNaira } from '@/lib/format'
 import { formatMicro, formatTrx, shortenTronAddress } from '@/lib/tron/amount'
+import { MAX_BULK_APPROVE } from '@/lib/tron/constants'
 import { formatDate, sendAdminJson } from './api'
 import { TronCard, TronAlert } from './card'
+import { SensitiveActionDialog, type SensitiveAction } from './sensitive-action-dialog'
 import type { Overview, TronItem } from './types'
 
 const statusTone: Record<string, string> = {
@@ -20,6 +21,16 @@ const statusTone: Record<string, string> = {
   cancelled: 'bg-muted text-muted-foreground border-border',
 }
 
+const statusLabels: Record<string, string> = {
+  awaiting_approval: 'Awaiting approval',
+  manual_review: 'Manual review',
+  approved: 'Approved',
+  sending: 'Sending',
+  sent: 'Sent',
+  failed: 'Failed',
+  cancelled: 'Rejected',
+}
+
 const reviewLabels: Record<string, string> = {
   new_address: 'New wallet address for this user',
   above_review_threshold: 'Above the manual review threshold',
@@ -28,11 +39,20 @@ const reviewLabels: Record<string, string> = {
   amount_out_of_range: 'TRX amount is outside the allowed range',
 }
 
-function explorerUrl(network: string, txid: string) {
-  return network === 'mainnet' ? `https://tronscan.org/#/transaction/${txid}` : `https://nile.tronscan.org/#/transaction/${txid}`
+function formatAge(createdAt: string, ageSeconds?: number) {
+  const seconds = typeof ageSeconds === 'number'
+    ? ageSeconds
+    : Math.max(0, Math.floor((Date.now() - Date.parse(createdAt)) / 1000)) || 0
+  if (seconds < 60) return 'just now'
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`
+  return `${Math.floor(seconds / 86400)}d ago`
 }
 
-type ConfirmRequest = { title: string; description: string; confirmLabel: string; run: (password: string) => Promise<void> }
+function explorerUrl(base: string | undefined, network: string, txid: string) {
+  const fallback = network === 'mainnet' ? 'https://tronscan.org/#/transaction/' : 'https://nile.tronscan.org/#/transaction/'
+  return `${base?.trim() || fallback}${encodeURIComponent(txid)}`
+}
 
 type Props = {
   data: Overview
@@ -41,118 +61,265 @@ type Props = {
 }
 
 export function PayoutQueue({ data, paused, onChanged }: Props) {
-  const [pending, setPending] = useState<ConfirmRequest | null>(null)
+  const [pending, setPending] = useState<SensitiveAction | null>(null)
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [flagFilter, setFlagFilter] = useState('all')
+  const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState<Set<string>>(new Set())
 
-  const act = (request: ConfirmRequest) => setPending(request)
+  const blockedAddresses = useMemo(() => new Set(data.blocked.map((row) => row.address)), [data.blocked])
 
-  const approve = (item: TronItem) => act({
-    title: 'Approve TRX payout',
-    description: `Approve ${formatNaira(item.amount_naira ?? 0)} for TRX payout to ${shortenTronAddress(item.address)}. You still send it as a separate step.`,
-    confirmLabel: 'Approve',
-    run: async (password) => {
-      await sendAdminJson(`/api/admin/withdrawals/${item.withdrawal_id}/action`, 'POST', { action: 'approve', admin_password: password })
-      await onChanged(`Withdrawal ${item.reference ?? ''} approved. It is ready to send.`)
-    },
-  })
+  const items = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return data.items.filter((item) => {
+      if (statusFilter !== 'all' && item.status !== statusFilter) return false
+      if (flagFilter === 'new_address' && !item.is_new_address) return false
+      if (flagFilter === 'new_account' && !item.is_new_account) return false
+      if (q) {
+        const haystack = [item.user?.nickname, item.user?.email, item.address, item.reference, item.txid].filter(Boolean).join(' ').toLowerCase()
+        if (!haystack.includes(q)) return false
+      }
+      return true
+    })
+  }, [data.items, statusFilter, flagFilter, query])
 
-  const confirmReview = (item: TronItem) => act({
-    title: 'Confirm manual review',
-    description: `${reviewLabels[item.review_reason ?? ''] ?? 'Manual review required'}. Confirming lets this payout continue.`,
-    confirmLabel: 'Confirm review',
-    run: async (password) => {
-      await sendAdminJson(`/api/admin/tron/payouts/${item.withdrawal_id}`, 'POST', { action: 'confirm', admin_password: password })
-      await onChanged(item.withdrawal_status === 'approved' ? 'Review confirmed. You can send the TRX now.' : 'Review confirmed. Approve the withdrawal next.')
-    },
-  })
+  const canApprove = (item: TronItem) =>
+    (item.status === 'awaiting_approval' || item.status === 'manual_review') &&
+    ['pending', 'on_hold', 'approved'].includes(item.withdrawal_status ?? '')
 
-  const send = (item: TronItem, title: string) => act({
-    title,
-    description: `Broadcast ${item.final_trx_sun ? formatTrx(item.final_trx_sun) : 'the quoted'} TRX to ${shortenTronAddress(item.address)}. The exact signed transaction is reused if a retry is needed.`,
-    confirmLabel: 'Send TRX',
-    run: async (password) => {
-      const result = await sendAdminJson<{ result: { status: string; txid?: string; message?: string } }>(`/api/admin/tron/payouts/${item.withdrawal_id}`, 'POST', { action: 'send', admin_password: password })
-      const r = result.result
-      if (r.status === 'sent') await onChanged(`TRX sent. TxID ${r.txid ?? ''}`)
-      else await onChanged(r.message ?? 'Broadcast submitted; waiting for confirmation.')
-    },
-  })
+  const canReject = (item: TronItem) => {
+    const withdrawalStatus = item.withdrawal_status ?? ''
+    return ['awaiting_approval', 'manual_review', 'approved'].includes(item.status) &&
+      !['sent', 'rejected'].includes(withdrawalStatus)
+  }
 
-  const reject = (item: TronItem) => {
-    const reason = window.prompt('Rejection reason (min 3 characters)')
-    if (!reason || reason.trim().length < 3) return
-    act({
-      title: 'Reject TRX withdrawal',
-      description: 'The amount is returned to the user balance. This cannot be undone.',
-      confirmLabel: 'Reject',
-      run: async (password) => {
-        await sendAdminJson(`/api/admin/withdrawals/${item.withdrawal_id}/action`, 'POST', { action: 'reject', reason: reason.trim(), admin_password: password })
-        await onChanged('Withdrawal rejected and refunded.')
-      },
+  const selectableIds = items.filter(canApprove).map((item) => item.withdrawal_id)
+  const selectedIds = [...selected].filter((id) => selectableIds.includes(id))
+
+  const toggle = (id: string) => {
+    setSelected((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else if (next.size < MAX_BULK_APPROVE) next.add(id)
+      return next
     })
   }
 
-  return <TronCard title="TRX payout queue" subtitle="New addresses, large amounts and large rate moves wait here for manual review.">
-    {paused && <div className="mb-3"><TronAlert tone="warning">The kill switch is on. Sends are blocked until payouts are resumed.</TronAlert></div>}
-    {data.items.length === 0 ? <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">No TRX payouts yet.</p> : <div className="overflow-x-auto rounded-xl border border-border">
-      <table className="w-full min-w-[960px] text-left text-sm">
+  const toggleAll = () => {
+    setSelected((current) => {
+      if (selectedIds.length > 0 && selectedIds.every((id) => current.has(id))) return new Set()
+      return new Set(selectableIds.slice(0, MAX_BULK_APPROVE))
+    })
+  }
+
+  const approve = (item: TronItem) => setPending({
+    title: 'Approve TRX payout',
+    description: `Approve ${formatNaira(item.amount_naira ?? 0)} for ${shortenTronAddress(item.address)}. The payout moves to Approved; nothing is sent on-chain from this action.`,
+    confirmLabel: 'Approve',
+    run: async ({ password, totp }) => {
+      await sendAdminJson(`/api/admin/tron/payouts/${item.withdrawal_id}`, 'POST', {
+        action: 'approve',
+        admin_password: password,
+        totp_code: totp,
+      })
+      setSelected((current) => { const next = new Set(current); next.delete(item.withdrawal_id); return next })
+      await onChanged(`Withdrawal ${item.reference ?? ''} approved.`)
+    },
+  })
+
+  const reject = (item: TronItem) => setPending({
+    title: 'Reject TRX withdrawal',
+    description: `The ${formatNaira(item.amount_naira ?? 0)} is returned to the user's balance through the withdrawal refund. This cannot be undone.`,
+    confirmLabel: 'Reject',
+    danger: true,
+    reason: { label: 'Rejection reason', placeholder: 'Tell the user why this payout was declined', required: true, minLength: 3 },
+    run: async ({ password, totp, reason }) => {
+      await sendAdminJson(`/api/admin/tron/payouts/${item.withdrawal_id}`, 'POST', {
+        action: 'reject',
+        reason,
+        admin_password: password,
+        totp_code: totp,
+      })
+      setSelected((current) => { const next = new Set(current); next.delete(item.withdrawal_id); return next })
+      await onChanged('Withdrawal rejected and refunded.')
+    },
+  })
+
+  const block = (item: TronItem) => setPending({
+    title: 'Block wallet address',
+    description: `${shortenTronAddress(item.address)} will be rejected for every future TRX withdrawal request. Existing payouts are not changed.`,
+    confirmLabel: 'Block address',
+    danger: true,
+    reason: { label: 'Reason (optional)', placeholder: 'e.g. reported fraud or wrong network' },
+    run: async ({ password, totp, reason }) => {
+      await sendAdminJson(`/api/admin/tron/payouts/${item.withdrawal_id}`, 'POST', {
+        action: 'block_address',
+        reason,
+        admin_password: password,
+        totp_code: totp,
+      })
+      await onChanged('Wallet address blocked.')
+    },
+  })
+
+  const bulkApprove = () => setPending({
+    title: `Approve ${selectedIds.length} TRX payout${selectedIds.length === 1 ? '' : 's'}`,
+    description: `Approve ${selectedIds.length} selected payout${selectedIds.length === 1 ? '' : 's'} in one go (maximum ${MAX_BULK_APPROVE}). Each payout is checked individually; any that are no longer awaiting approval are skipped.`,
+    confirmLabel: 'Approve selected',
+    run: async ({ password, totp }) => {
+      const result = await sendAdminJson<{ approved: unknown[]; failed: Array<{ withdrawalId: string; error: string }> }>('/api/admin/tron/payouts/bulk', 'POST', {
+        withdrawal_ids: selectedIds,
+        admin_password: password,
+        totp_code: totp,
+      })
+      setSelected(new Set())
+      await onChanged(result.failed.length
+        ? `Approved ${result.approved.length}; ${result.failed.length} skipped.`
+        : `Approved ${result.approved.length} payout${result.approved.length === 1 ? '' : 's'}.`)
+    },
+  })
+
+  return <TronCard title="TRX payout queue" subtitle="Manual review queue. Approving only moves a payout to Approved — nothing is sent on-chain from here.">
+    {paused && <div className="mb-3"><TronAlert tone="warning">TRX payouts are paused (kill switch on). New requests are blocked and the TRX tab is hidden for users.</TronAlert></div>}
+
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      <input
+        className="h-9 w-full min-w-48 flex-1 rounded-lg border border-border bg-background px-3 text-sm sm:w-auto"
+        placeholder="Search user, address, reference"
+        aria-label="Search payouts"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      <select
+        className="h-9 rounded-lg border border-border bg-background px-3 text-sm"
+        aria-label="Filter by status"
+        value={statusFilter}
+        onChange={(event) => setStatusFilter(event.target.value)}
+      >
+        <option value="all">All statuses</option>
+        {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select>
+      <select
+        className="h-9 rounded-lg border border-border bg-background px-3 text-sm"
+        aria-label="Filter by flag"
+        value={flagFilter}
+        onChange={(event) => setFlagFilter(event.target.value)}
+      >
+        <option value="all">All flags</option>
+        <option value="new_address">New address</option>
+        <option value="new_account">New account</option>
+      </select>
+      <div className="flex items-center gap-2 sm:ml-auto">
+        <Button
+          size="sm"
+          disabled={selectedIds.length === 0}
+          onClick={bulkApprove}
+        >
+          Bulk approve{selectedIds.length > 0 ? ` (${selectedIds.length}/${MAX_BULK_APPROVE})` : ''}
+        </Button>
+      </div>
+    </div>
+
+    {items.length === 0 ? <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+      {data.items.length === 0 ? 'No TRX payouts yet.' : 'No payouts match these filters.'}
+    </p> : <div className="overflow-x-auto rounded-xl border border-border">
+      <table className="w-full min-w-[1080px] text-left text-sm">
         <thead><tr className="border-b border-border text-xs text-muted-foreground">
-          <th className="p-3">Requested</th><th className="p-3">User</th><th className="p-3">Amount</th><th className="p-3">TRX</th><th className="p-3">Wallet</th><th className="p-3">Status</th><th className="p-3">Actions</th>
+          <th className="w-10 p-3">
+            <input
+              type="checkbox"
+              aria-label="Select all approvable payouts"
+              checked={selectedIds.length > 0 && selectedIds.every((id) => selected.has(id))}
+              disabled={selectableIds.length === 0}
+              onChange={toggleAll}
+            />
+          </th>
+          <th className="p-3">Requested</th>
+          <th className="p-3">User</th>
+          <th className="p-3">Address</th>
+          <th className="p-3">NGN</th>
+          <th className="p-3">Est. TRX</th>
+          <th className="p-3">Rate</th>
+          <th className="p-3">Status</th>
+          <th className="p-3">Actions</th>
         </tr></thead>
         <tbody>
-          {data.items.map((item) => {
+          {items.map((item) => {
             const status = item.status
             const withdrawalStatus = item.withdrawal_status ?? ''
             const estimate = item.estimate_trx_sun ? formatTrx(item.estimate_trx_sun) : null
             const finalTrx = item.final_trx_sun ? formatTrx(item.final_trx_sun) : null
-            const canReject = withdrawalStatus !== 'sent' && withdrawalStatus !== 'rejected' && status !== 'cancelled' && status !== 'sent'
-            return <tr key={item.id} className="border-b border-border align-top">
-              <td className="p-3 text-xs text-muted-foreground">{formatDate(item.created_at)}<br />{item.reference ?? '—'}</td>
-              <td className="p-3">{item.user?.nickname ?? item.user?.email ?? '—'}</td>
-              <td className="p-3">{formatNaira(item.amount_naira ?? 0)}{item.fee_naira ? <span className="block text-xs text-muted-foreground">fee {formatNaira(item.fee_naira)}</span> : null}</td>
+            const rateMicro = item.final_ngn_per_trx_micro ?? item.quote_ngn_per_trx_micro
+            const alreadyBlocked = blockedAddresses.has(item.address)
+            const selectable = canApprove(item)
+            return <tr key={item.id} className="border-b border-border align-top last:border-b-0">
               <td className="p-3">
-                {status === 'sent' || status === 'sending' || status === 'failed'
-                  ? <span className="font-semibold">{finalTrx ?? estimate ?? '—'}{finalTrx || estimate ? ' TRX' : ''}</span>
-                  : estimate
-                    ? <span className={status === 'manual_review' ? 'text-xs text-muted-foreground' : 'font-semibold'}>≈ {estimate} TRX</span>
-                    : finalTrx
-                      ? <span className="font-semibold">{finalTrx} TRX</span>
-                      : <span className="text-muted-foreground">—</span>}
-                {finalTrx && estimate && finalTrx !== estimate && status !== 'sent' && status !== 'sending' && status !== 'failed'
-                  ? <span className="block text-xs text-muted-foreground">Latest quote: {finalTrx} TRX</span>
-                  : null}
-                {item.final_ngn_per_trx_micro ? <span className="block text-xs text-muted-foreground">@ {'\u20a6'}{formatMicro(item.final_ngn_per_trx_micro)}</span> : null}
+                <input
+                  type="checkbox"
+                  aria-label={`Select payout ${item.reference ?? item.withdrawal_id}`}
+                  checked={selected.has(item.withdrawal_id) && selectable}
+                  disabled={!selectable || (!selected.has(item.withdrawal_id) && selected.size >= MAX_BULK_APPROVE)}
+                  onChange={() => toggle(item.withdrawal_id)}
+                />
+              </td>
+              <td className="p-3 text-xs text-muted-foreground">
+                <span className="block font-semibold text-foreground">{formatAge(item.created_at, item.age_seconds)}</span>
+                <span className="block whitespace-nowrap">{formatDate(item.created_at)}</span>
+                <span className="block">{item.reference ?? '—'}</span>
+              </td>
+              <td className="p-3">
+                <span className="block">{item.user?.nickname ?? item.user?.email ?? '—'}</span>
+                {item.user?.email && item.user?.nickname && <span className="block text-xs text-muted-foreground">{item.user.email}</span>}
+                {item.is_new_account && <Badge className="mt-1 border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-700 dark:text-amber-300">NEW ACCOUNT</Badge>}
               </td>
               <td className="p-3">
                 <span className="font-mono text-xs" title={item.address}>{shortenTronAddress(item.address)}</span>
-                {item.is_new_address && <Badge className="ml-1 border-primary/40 bg-primary/10 text-[10px] text-foreground">NEW</Badge>}
+                {item.is_new_address && <Badge className="ml-1 border-primary/40 bg-primary/10 text-[10px] text-foreground">NEW ADDRESS</Badge>}
+                {alreadyBlocked && <Badge className="ml-1 border-destructive/40 bg-destructive/10 text-[10px] text-destructive">BLOCKED</Badge>}
                 {!item.payable_here && <span className="block text-[11px] text-destructive">Not payable on this deployment ({item.network})</span>}
               </td>
               <td className="p-3">
-                <Badge className={`border ${statusTone[status] ?? ''}`}>{status.replaceAll('_', ' ')}</Badge>
+                {formatNaira(item.amount_naira ?? 0)}
+                {item.fee_naira ? <span className="block text-xs text-muted-foreground">fee {formatNaira(item.fee_naira)}</span> : null}
+              </td>
+              <td className="p-3">
+                {estimate ? <span className="font-semibold">{estimate} TRX</span> : <span className="text-muted-foreground">—</span>}
+                {finalTrx && finalTrx !== estimate && <span className="block text-xs text-muted-foreground">Final: {finalTrx} TRX</span>}
+              </td>
+              <td className="p-3 text-xs">
+                {rateMicro != null ? <span className="font-semibold">{'\u20a6'}{formatMicro(rateMicro)}</span> : <span className="text-muted-foreground">—</span>}
+                <span className="block text-muted-foreground">per TRX</span>
+              </td>
+              <td className="p-3">
+                <Badge className={`border ${statusTone[status] ?? ''}`}>{statusLabels[status] ?? status.replaceAll('_', ' ')}</Badge>
                 {item.review_reason && <p className="mt-1 max-w-52 text-xs text-foreground">{reviewLabels[item.review_reason] ?? item.review_reason}</p>}
+                {item.reject_reason && <p className="mt-1 max-w-52 text-xs text-muted-foreground">{item.reject_reason}</p>}
                 {item.last_error && <p className="mt-1 max-w-52 text-xs text-destructive" title={item.last_error}>{item.last_error}</p>}
-                {item.txid && <a className="mt-1 block font-mono text-[11px] text-primary underline" href={explorerUrl(item.network, item.txid)} target="_blank" rel="noreferrer noopener" title={item.txid}>{item.txid.slice(0, 10)}…</a>}
+                {item.txid && <a
+                  className="mt-1 block font-mono text-[11px] text-primary underline"
+                  href={explorerUrl(data.explorerBase, item.network, item.txid)}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  title={item.txid}
+                >{item.txid.slice(0, 10)}…</a>}
               </td>
               <td className="p-3">
                 <div className="flex flex-wrap gap-2">
-                  {status === 'awaiting_approval' && withdrawalStatus === 'pending' && <Button size="sm" onClick={() => approve(item)}>Approve</Button>}
-                  {status === 'manual_review' && <Button size="sm" onClick={() => confirmReview(item)}>Confirm review</Button>}
-                  {(status === 'approved' || (status === 'failed' && withdrawalStatus === 'failed')) && <Button size="sm" disabled={paused} onClick={() => send(item, status === 'failed' ? 'Retry and send TRX' : 'Send TRX')}>Send TRX</Button>}
-                  {status === 'sending' && <Button size="sm" variant="outline" onClick={() => send(item, 'Check broadcast status')}>Check status</Button>}
-                  {canReject && <Button size="sm" variant="ghost" onClick={() => reject(item)}>Reject</Button>}
+                  {canApprove(item) && <Button size="sm" onClick={() => approve(item)}>Approve</Button>}
+                  {canReject(item) && <Button size="sm" variant="outline" onClick={() => reject(item)}>Reject</Button>}
+                  {item.address && !alreadyBlocked && <Button size="sm" variant="ghost" onClick={() => block(item)}>Block address</Button>}
                 </div>
+                {status === 'approved' && withdrawalStatus === 'approved' && <p className="text-xs text-muted-foreground">Approved — waiting for sending.</p>}
+                {status === 'sent' && <p className="text-xs text-muted-foreground">Paid{withdrawalStatus === 'sent' ? '' : ' (withdrawal not marked sent)'}</p>}
               </td>
             </tr>
           })}
         </tbody>
       </table>
     </div>}
-    <AdminPasswordDialog
-      open={Boolean(pending)}
-      onOpenChange={(open) => { if (!open) setPending(null) }}
-      title={pending?.title ?? ''}
-      description={pending?.description ?? ''}
-      confirmLabel={pending?.confirmLabel ?? 'Confirm'}
-      onConfirm={async (password) => { if (pending) await pending.run(password) }} />
+
+    <SensitiveActionDialog
+      action={pending}
+      onClose={() => setPending(null)} />
   </TronCard>
 }

@@ -26,15 +26,6 @@ export function WithdrawalsPanel({ audit }: { audit: (action: string, target: st
     if (r.ok) { audit(`withdrawal_${action}`, id); void swr.mutate() } else { const body = await r.json(); window.alert(body.error); void swr.mutate() }
   }
 
-  const sendTron = async (id: string) => {
-    const admin_password = window.prompt('Admin password required to send TRX')
-    if (!admin_password) return
-    const r = await fetch(`/api/admin/tron/payouts/${id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send', admin_password }) })
-    const body = await r.json().catch(() => ({}))
-    if (r.ok) { audit('tron_payout_send', id); window.alert(body.result?.status === 'sent' ? `TRX sent. TxID ${body.result.txid ?? ''}` : (body.result?.message ?? 'Broadcast submitted.')) } else { window.alert(body.error ?? 'Unable to send TRX') }
-    void swr.mutate()
-  }
-
   const rows = swr.data?.withdrawals ?? []
   const summaryCards: Array<[string, number | undefined, number | undefined]> = [
     ['Pending airtime', swr.data?.summary?.pending_airtime_count, swr.data?.summary?.pending_airtime_sum],
@@ -86,14 +77,10 @@ export function WithdrawalsPanel({ audit }: { audit: (action: string, target: st
               <td className="p-3">{row.reference ?? '—'}</td>
               <td className="p-3">
                 <div className="flex flex-wrap gap-2">
+                  {isTron && <span className="text-xs text-muted-foreground">Review, approve, reject or block in TRX payouts.</span>}
                   {!isTron && row.status === 'pending' && <Button size="sm" onClick={() => void act(row.id, 'approve')}>Approve</Button>}
                   {!isTron && ['approved', 'processing'].includes(row.status) && <Button size="sm" variant="outline" disabled>Send now via API</Button>}
-                  {isTron && row.status === 'pending' && (!tronItem || tronItem.status === 'awaiting_approval') && <Button size="sm" onClick={() => void act(row.id, 'approve')}>Approve</Button>}
-                  {isTron && tronItem?.status === 'manual_review' && <span className="text-xs text-amber-700 dark:text-amber-300">Confirm review in TRX payouts</span>}
-                  {isTron && row.status === 'approved' && (!tronItem || tronItem.status === 'approved') && <Button size="sm" onClick={() => void sendTron(row.id)}>Send TRX</Button>}
-                  {isTron && row.status === 'failed' && tronItem?.status === 'failed' && <Button size="sm" onClick={() => void sendTron(row.id)}>Retry &amp; send TRX</Button>}
-                  {isTron && tronItem?.status === 'sending' && <span className="text-xs text-muted-foreground">Awaiting confirmation</span>}
-                  {!terminal && !['failed'].includes(row.status) && <Button size="sm" variant="ghost" onClick={() => void act(row.id, 'reject')}>Reject</Button>}
+                  {!isTron && !terminal && !['failed'].includes(row.status) && <Button size="sm" variant="ghost" onClick={() => void act(row.id, 'reject')}>Reject</Button>}
                 </div>
               </td>
             </tr>

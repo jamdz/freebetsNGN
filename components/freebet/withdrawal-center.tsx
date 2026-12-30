@@ -11,6 +11,7 @@ import { TRON_ADDRESS_PATTERN } from '@/lib/tron/constants'
 type Method = 'airtime' | 'tron'
 const fetcher = (url: string) => fetch(url).then((r) => r.json())
 const networks = ['MTN', 'Airtel', 'Glo', '9mobile'] as const
+const NATIVE_TRX_CONFIRMATION = 'Native TRX on the TRON network only. A wrong address means permanent loss.'
 
 type TronInfo = {
   enabled: boolean
@@ -22,7 +23,7 @@ type TronInfo = {
 
 function tronRateLabel(tron: TronInfo | undefined) {
   if (!tron?.rate) return 'Rate unavailable'
-  return `₦${formatMicro(tron.rate.ngn_per_trx_micro)} per TRX`
+  return `\u20a6${formatMicro(tron.rate.ngn_per_trx_micro)} per TRX`
 }
 
 export function WithdrawalCenter() {
@@ -35,27 +36,30 @@ export function WithdrawalCenter() {
 
   const rules = data?.rules
   const tron: TronInfo | undefined = data?.tron
+  const tronTabVisible = Boolean(tron?.enabled)
+  const activeMethod: Method = method === 'tron' && tronTabVisible ? 'tron' : 'airtime'
+
   const summary = data?.summary ?? {}
   const available = Number(summary.available ?? summary.total_available ?? 0)
   const promo = Number(summary.available_promo ?? 0)
-  const balance = method === 'airtime' ? available + promo : available
-  const minAmount = Number(method === 'airtime' ? rules?.minAirtimeNaira ?? 0 : rules?.minCashNaira ?? 0)
+  const balance = activeMethod === 'airtime' ? available + promo : available
+  const minAmount = Number(activeMethod === 'airtime' ? rules?.minAirtimeNaira ?? 0 : rules?.minCashNaira ?? 0)
   const fee = Number(rules?.cashFeeNaira ?? 0)
-  const needed = method === 'airtime' ? minAmount : minAmount + fee
+  const needed = activeMethod === 'airtime' ? minAmount : minAmount + fee
   const qualified = Boolean(data?.qualified)
-  const tronAvailable = method === 'tron' && Boolean(tron?.enabled) && Boolean(tron?.rate)
-  const disabled = !data || Boolean(rules?.paused) || !qualified || (method === 'tron' && !tronAvailable) || balance < needed
+  const tronReady = activeMethod === 'tron' && tronTabVisible && Boolean(tron?.rate)
+  const disabled = !data || Boolean(rules?.paused) || !qualified || (activeMethod === 'tron' && !tronReady) || balance < needed
 
   const status = rules?.paused
     ? 'Withdrawals paused'
     : !qualified
       ? 'Not qualified'
-      : method === 'tron' && !tron?.enabled
+      : activeMethod === 'tron' && !tronTabVisible
         ? 'TRX withdrawals are unavailable'
-        : method === 'tron' && !tron?.rate
+        : activeMethod === 'tron' && !tron?.rate
           ? (tron?.error ?? 'TRX rate unavailable')
           : balance < needed
-            ? `Below minimum ${formatNaira(minAmount)}${method === 'tron' && fee > 0 ? ` + ${formatNaira(fee)} fee` : ''}`
+            ? `Below minimum ${formatNaira(minAmount)}${activeMethod === 'tron' && fee > 0 ? ` + ${formatNaira(fee)} fee` : ''}`
             : 'Ready to withdraw'
 
   const switchMethod = (next: Method) => {
@@ -71,10 +75,20 @@ export function WithdrawalCenter() {
         <h2 className="mt-1 font-display text-2xl font-black">Move your reward credits</h2>
       </div>
       <div className="flex rounded-xl bg-muted p-1" role="tablist" aria-label="Withdrawal method">
-        <button role="tab" aria-selected={method === 'airtime'} onClick={() => switchMethod('airtime')} className={`rounded-lg px-3 py-2 text-sm font-bold ${method === 'airtime' ? 'bg-background shadow-sm' : ''}`}>
+        <button
+          role="tab"
+          aria-selected={activeMethod === 'airtime'}
+          onClick={() => switchMethod('airtime')}
+          className={`rounded-lg px-3 py-2 text-sm font-bold ${activeMethod === 'airtime' ? 'bg-background shadow-sm' : ''}`}
+        >
           <Phone className="mr-1 inline size-4" />Airtime
         </button>
-        {tron?.enabled && <button role="tab" aria-selected={method === 'tron'} onClick={() => switchMethod('tron')} className={`rounded-lg px-3 py-2 text-sm font-bold ${method === 'tron' ? 'bg-background shadow-sm' : ''}`}>
+        {tronTabVisible && <button
+          role="tab"
+          aria-selected={activeMethod === 'tron'}
+          onClick={() => switchMethod('tron')}
+          className={`rounded-lg px-3 py-2 text-sm font-bold ${activeMethod === 'tron' ? 'bg-background shadow-sm' : ''}`}
+        >
           <Coins className="mr-1 inline size-4" />TRX (TRON)
         </button>}
       </div>
@@ -85,18 +99,18 @@ export function WithdrawalCenter() {
         <p className="text-sm text-muted-foreground">Withdrawable by airtime</p>
         <p className="mt-1 text-3xl font-black">{formatNaira(available + promo)}</p>
       </div>
-      {tron?.enabled ? <div className="rounded-2xl border p-4">
+      {tronTabVisible ? <div className="rounded-2xl border p-4">
         <p className="text-sm text-muted-foreground">Withdrawable by TRX (TRON)</p>
         <p className="mt-1 text-3xl font-black">{formatNaira(available)}</p>
         <p className="text-xs text-muted-foreground">Fee {formatNaira(fee)} · {tronRateLabel(tron)}</p>
       </div> : <div className="rounded-2xl border border-dashed p-4">
-        <p className="text-sm text-muted-foreground">Cash payouts</p>
+        <p className="text-sm text-muted-foreground">TRX (TRON) payouts</p>
         <p className="mt-1 text-base font-bold text-muted-foreground">Unavailable right now</p>
         <p className="text-xs text-muted-foreground">Airtime withdrawals are still available.</p>
       </div>}
     </div>
 
-    {tron?.enabled && tron?.testnet && <p className="mt-3 flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-700 dark:text-amber-300">
+    {tronTabVisible && tron?.testnet && <p className="mt-3 flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-700 dark:text-amber-300">
       <FlaskConical className="size-4 shrink-0" />TESTNET — TRX payouts are sent on the TRON Nile test network.
     </p>}
 
@@ -112,26 +126,26 @@ export function WithdrawalCenter() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{method === 'tron' ? 'TRX (TRON) withdrawal' : 'Airtime withdrawal'}</DialogTitle>
+          <DialogTitle>{activeMethod === 'tron' ? 'TRX (TRON) withdrawal' : 'Airtime withdrawal'}</DialogTitle>
           <DialogDescription>
-            {method === 'tron'
-              ? 'Your cash balance is paid out as native TRX to the wallet address you enter. Requests are protected by idempotency.'
+            {activeMethod === 'tron'
+              ? 'Your cash balance is paid out as native TRX to the wallet address you enter. Every TRX payout is reviewed by our team before it is sent.'
               : 'Use the saved wallet balance. Requests are protected by idempotency.'}
           </DialogDescription>
         </DialogHeader>
-        {method === 'tron' && tron?.testnet && <p className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
+        {activeMethod === 'tron' && tron?.testnet && <p className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
           <FlaskConical className="size-4 shrink-0" />TESTNET — this payout uses test TRX from the Nile network.
         </p>}
         <WithdrawalForm
-          method={method}
+          method={activeMethod}
           data={data}
           onError={setError}
           onSuccess={(result) => {
             setOpen(false)
-            if (method === 'tron') {
-              setNotice(result?.tron?.review_required
-                ? 'TRX payout requested. Because this is a new wallet address, our team reviews it before the first payout.'
-                : 'TRX payout requested. We will email you as soon as it is sent.')
+            if (activeMethod === 'tron') {
+              setNotice(result?.tron?.is_new_address
+                ? 'TRX payout requested. This is a new wallet address for your account, so our team will review it before it is sent — check your email.'
+                : 'TRX payout requested. Every TRX payout is reviewed by our team before it is sent.')
             }
             void mutate()
             void mutateCache('/api/wallet/balance')
@@ -148,29 +162,34 @@ function WithdrawalForm({ method, data, onError, onSuccess }: { method: Method; 
   const [network, setNetwork] = useState('MTN')
   const [phone, setPhone] = useState('')
   const [address, setAddress] = useState('')
+  const [confirmedNative, setConfirmedNative] = useState(false)
+  const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID())
   const [busy, setBusy] = useState(false)
   const rules = data?.rules
   const tron: TronInfo | undefined = data?.tron
 
+  const wholeNaira = /^\d+$/.test(amount.trim()) ? Number(amount.trim()) : null
+
   const estimate = useMemo(() => {
-    const naira = Number(amount)
-    if (method !== 'tron' || !tron?.rate || !Number.isInteger(naira) || naira <= 0) return null
+    if (method !== 'tron' || !tron?.rate || wholeNaira === null || wholeNaira <= 0) return null
     try {
-      return quoteSunForNaira(BigInt(naira), BigInt(tron.rate.ngn_per_trx_micro))
+      return quoteSunForNaira(BigInt(wholeNaira), BigInt(tron.rate.ngn_per_trx_micro))
     } catch {
       return null
     }
-  }, [amount, method, tron?.rate])
+  }, [wholeNaira, method, tron?.rate])
 
   const addressLooksValid = TRON_ADDRESS_PATTERN.test(address.trim())
+  const tronReadyToSubmit = wholeNaira !== null && wholeNaira > 0 && addressLooksValid && confirmedNative
 
   const submit = async () => {
+    if (busy) return
     setBusy(true)
     onError('')
-    const headers = { 'content-type': 'application/json', 'Idempotency-Key': crypto.randomUUID() }
+    const headers = { 'content-type': 'application/json', 'Idempotency-Key': idempotencyKey }
     const body = method === 'airtime'
       ? { method, amount: Number(amount), network, phone_number: phone }
-      : { method, amount: Number(amount), tron_address: address.trim() }
+      : { method: 'tron', amount_ngn: wholeNaira, address: address.trim(), confirmed_native_trx: true }
     try {
       const response = await fetch('/api/withdrawals', { method: 'POST', headers, body: JSON.stringify(body) })
       const payload = await response.json().catch(() => ({}))
@@ -178,6 +197,7 @@ function WithdrawalForm({ method, data, onError, onSuccess }: { method: Method; 
         onError(payload.error ?? 'Unable to submit withdrawal')
         return
       }
+      setIdempotencyKey(crypto.randomUUID())
       onSuccess(payload)
     } catch {
       onError('Unable to submit withdrawal. Check your connection and try again.')
@@ -187,9 +207,33 @@ function WithdrawalForm({ method, data, onError, onSuccess }: { method: Method; 
   }
 
   return <div className="space-y-3">
+    {method === 'tron' && <label className="block text-sm font-medium">
+      <span>TRON (TRX) wallet address</span>
+      <input
+        className="mt-1 h-10 w-full rounded-lg border bg-background px-3 font-mono text-sm"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        autoComplete="off"
+        placeholder="Starts with T — 34 characters"
+        value={address}
+        onChange={(event) => setAddress(event.target.value)}
+      />
+      {address.length > 0 && !addressLooksValid && <p className="mt-1 text-xs text-destructive">Enter a valid TRON address. It starts with T and is 34 characters long.</p>}
+    </label>}
+
     <label className="block text-sm font-medium">
       <span>Amount (NGN)</span>
-      <input className="mt-1 h-10 w-full rounded-lg border bg-background px-3" inputMode="numeric" type="number" min={1} step={1} placeholder={`Minimum ${formatNaira(method === 'airtime' ? rules?.minAirtimeNaira ?? 0 : (rules?.minCashNaira ?? 0) + (rules?.cashFeeNaira ?? 0))}`} value={amount} onChange={(event) => setAmount(event.target.value)} />
+      <input
+        className="mt-1 h-10 w-full rounded-lg border bg-background px-3"
+        inputMode="numeric"
+        type="number"
+        min={1}
+        step={1}
+        placeholder={`Minimum ${formatNaira(method === 'airtime' ? rules?.minAirtimeNaira ?? 0 : (rules?.minCashNaira ?? 0) + (rules?.cashFeeNaira ?? 0))}`}
+        value={amount}
+        onChange={(event) => setAmount(event.target.value)}
+      />
     </label>
 
     {method === 'airtime' ? <>
@@ -204,23 +248,32 @@ function WithdrawalForm({ method, data, onError, onSuccess }: { method: Method; 
         <input className="mt-1 h-10 w-full rounded-lg border bg-background px-3" inputMode="tel" autoComplete="tel" placeholder="08012345678" value={phone} onChange={(event) => setPhone(event.target.value)} />
       </label>
     </> : <>
-      <label className="block text-sm font-medium">
-        <span>TRON (TRX) wallet address</span>
-        <input className="mt-1 h-10 w-full rounded-lg border bg-background px-3 font-mono text-sm" spellCheck={false} autoCapitalize="off" autoCorrect="off" placeholder="Starts with T — 34 characters" value={address} onChange={(event) => setAddress(event.target.value)} />
-      </label>
-      {address.length > 0 && !addressLooksValid && <p className="text-xs text-destructive">Enter a valid TRON address. It starts with T and is 34 characters long.</p>}
       <div className="rounded-xl border bg-muted/40 px-3 py-2 text-sm">
         {estimate !== null
           ? <p className="font-semibold">Estimated payout: ≈ {formatTrx(estimate)} TRX</p>
-          : <p className="font-semibold">{tron?.rate ? 'Enter an amount to see the TRX estimate.' : 'TRX rate is unavailable right now.'}</p>}
+          : <p className="font-semibold">{tron?.rate ? 'Enter a whole-naira amount to see the TRX estimate.' : 'TRX rate is unavailable right now.'}</p>}
         <p className="mt-1 text-xs text-muted-foreground">
-          Rate {tronRateLabel(tron)}.{' '}The final TRX amount is calculated when your payout is sent. Wallet addresses that have never been paid for your account are reviewed by our team first.
+          Rate {tronRateLabel(tron)}. This is an estimate; the final TRX amount is fixed when sent.
         </p>
       </div>
+
+      <label className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-4 shrink-0"
+          checked={confirmedNative}
+          onChange={(event) => setConfirmedNative(event.target.checked)}
+        />
+        <span>{NATIVE_TRX_CONFIRMATION}</span>
+      </label>
     </>}
 
-    <Button className="w-full" disabled={busy || !amount || (method === 'tron' && !addressLooksValid)} onClick={() => void submit()}>
-      {busy ? 'Submitting…' : 'Submit withdrawal'}
+    <Button
+      className="w-full"
+      disabled={busy || !amount || (method === 'tron' ? !tronReadyToSubmit : false)}
+      onClick={() => void submit()}
+    >
+      {busy ? 'Submitting…' : method === 'tron' ? 'Request TRX payout' : 'Submit withdrawal'}
     </Button>
   </div>
 }

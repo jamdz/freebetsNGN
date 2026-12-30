@@ -17,7 +17,7 @@ type Log = { id: string; channel: Channel; event_key: string | null; recipient_m
 const eventOptions = [
   ['withdrawal_airtime_sent', 'Airtime withdrawal sent'], ['withdrawal_airtime_rejected', 'Airtime withdrawal rejected'],
   ['withdrawal_bank_paid', 'Bank withdrawal paid'], ['withdrawal_bank_rejected', 'Bank withdrawal rejected'],
-  ['withdrawal_tron_new_address', 'TRX withdrawal to new address (review)'], ['withdrawal_tron_sent', 'TRX withdrawal sent'], ['withdrawal_tron_rejected', 'TRX withdrawal rejected'], ['withdrawal_tron_failed', 'TRX payout failed'],
+  ['withdrawal_tron_new_address', 'TRX withdrawal to new address (review)'], ['tron_withdrawal_approved', 'TRX withdrawal approved'], ['tron_withdrawal_rejected', 'TRX withdrawal rejected'], ['tron_withdrawal_sent', 'TRX withdrawal sent'], ['withdrawal_tron_failed', 'TRX payout failed'],
   ['account_suspended', 'Account suspended'], ['account_banned', 'Account banned'], ['account_reactivated', 'Account reactivated'],
   ['spin_win', 'Spin win'], ['prize_won', 'Prize won'], ['referral_credit', 'Referral credit'],
 ] as const

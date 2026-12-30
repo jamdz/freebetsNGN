@@ -10,7 +10,8 @@ export type SensitiveAction = {
   confirmLabel: string
   danger?: boolean
   phrase?: { expected: string; label: string }
-  run: (credentials: { password: string; totp: string }) => Promise<void>
+  reason?: { label: string; placeholder?: string; required?: boolean; minLength?: number }
+  run: (credentials: { password: string; totp: string; reason: string }) => Promise<void>
 }
 
 type Props = {
@@ -23,6 +24,7 @@ export function SensitiveActionDialog({ action, onClose, onDone }: Props) {
   const [password, setPassword] = useState('')
   const [totp, setTotp] = useState('')
   const [phrase, setPhrase] = useState('')
+  const [reason, setReason] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -30,6 +32,7 @@ export function SensitiveActionDialog({ action, onClose, onDone }: Props) {
     setPassword('')
     setTotp('')
     setPhrase('')
+    setReason('')
     setError('')
   }, [action])
 
@@ -38,6 +41,7 @@ export function SensitiveActionDialog({ action, onClose, onDone }: Props) {
     setPassword('')
     setTotp('')
     setPhrase('')
+    setReason('')
     setError('')
     onClose()
   }
@@ -49,13 +53,19 @@ export function SensitiveActionDialog({ action, onClose, onDone }: Props) {
       setError(`Type ${action.phrase.expected} exactly to continue.`)
       return
     }
+    const reasonText = reason.replace(/\s+/g, ' ').trim()
+    if (action.reason?.required && reasonText.length < (action.reason.minLength ?? 1)) {
+      setError(`${action.reason.label} is required${action.reason.minLength && action.reason.minLength > 1 ? ` (at least ${action.reason.minLength} characters)` : ''}.`)
+      return
+    }
     setBusy(true)
     setError('')
     try {
-      await action.run({ password, totp: totp.trim() })
+      await action.run({ password, totp: totp.trim(), reason: reasonText })
       setPassword('')
       setTotp('')
       setPhrase('')
+      setReason('')
       onDone?.()
       onClose()
     } catch (cause) {
@@ -67,6 +77,8 @@ export function SensitiveActionDialog({ action, onClose, onDone }: Props) {
 
   const phraseReady = !action?.phrase || phrase.trim() === action.phrase.expected
   const totpReady = /^\d{6}$/.test(totp.trim())
+  const reasonText = reason.replace(/\s+/g, ' ').trim()
+  const reasonReady = !action?.reason?.required || reasonText.length >= (action.reason.minLength ?? 1)
 
   return <Dialog open={Boolean(action)} onOpenChange={(open) => { if (!open) close() }}>
     <DialogContent showCloseButton={!busy}>
@@ -86,6 +98,18 @@ export function SensitiveActionDialog({ action, onClose, onDone }: Props) {
             value={phrase}
             onChange={(event) => setPhrase(event.target.value)}
             placeholder={action.phrase.expected}
+          />
+        </div>}
+
+        {action?.reason && <div className="flex flex-col gap-2">
+          <label htmlFor="tron-confirm-reason" className="text-sm font-medium">{action.reason.label}</label>
+          <textarea
+            id="tron-confirm-reason"
+            className="min-h-20 rounded-lg border border-border bg-background px-3 py-2 text-sm"
+            maxLength={500}
+            placeholder={action.reason.placeholder}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
           />
         </div>}
 
@@ -122,7 +146,7 @@ export function SensitiveActionDialog({ action, onClose, onDone }: Props) {
 
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={close}>Cancel</Button>
-          <Button type="submit" variant={action?.danger ? 'destructive' : 'default'} disabled={busy || !password || !totpReady || !phraseReady}>
+          <Button type="submit" variant={action?.danger ? 'destructive' : 'default'} disabled={busy || !password || !totpReady || !phraseReady || !reasonReady}>
             {busy ? 'Verifying…' : action?.confirmLabel ?? 'Confirm'}
           </Button>
         </DialogFooter>
