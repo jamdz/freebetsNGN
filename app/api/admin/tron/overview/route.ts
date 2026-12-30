@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server'
 import { requireAdminApi } from '@/lib/admin-api'
 import { canUseTronNetwork, getTronNetwork, isTronProduction, type TronNetwork } from '@/lib/server/tron/config'
-import { loadTronSettings } from '@/lib/server/tron/settings'
+import { DEFAULT_EXPLORER_BASE, loadTronSettings } from '@/lib/server/tron/settings'
 import { resolveTronRate } from '@/lib/server/tron/rate'
 import { getPublicWallet } from '@/lib/server/tron/wallet'
 import { serializeRate, serializeSettings } from '@/lib/server/tron/serialize'
+import { isNewTronAccount } from '@/lib/tron/payout-rules'
 
 function toNumberOrNull(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null
@@ -38,7 +39,7 @@ export async function GET() {
     db.from('app_config').select('withdrawal_rules').eq('id', true).maybeSingle(),
     getPublicWallet(db).catch(() => null),
     db.from('tron_blocked_addresses').select('address,reason,created_at').order('created_at', { ascending: false }).limit(100),
-    db.from('tron_payout_items').select('*').order('created_at', { ascending: false }).limit(60),
+    db.from('tron_payout_items').select('*').order('created_at', { ascending: false }).limit(250),
   ])
 
   const rules = (rulesResult.data?.withdrawal_rules ?? {}) as Record<string, unknown>
@@ -59,7 +60,7 @@ export async function GET() {
   if (withdrawalIds.length) {
     const { data: withdrawals } = await db
       .from('withdrawals')
-      .select('id,user_id,method,amount_naira,fee_naira,status,reference,created_at,reject_reason,provider_reference,user:profiles!withdrawals_user_id_fkey(nickname,email)')
+      .select('id,user_id,method,amount_naira,fee_naira,status,reference,created_at,reject_reason,provider_reference,user:profiles!withdrawals_user_id_fkey(nickname,email,created_at)')
       .in('id', withdrawalIds)
     for (const row of withdrawals ?? []) withdrawalsById.set(row.id as string, row as Record<string, unknown>)
   }
@@ -88,6 +89,8 @@ export async function GET() {
       last_attempt_at: item.last_attempt_at ?? null,
       sent_at: item.sent_at ?? null,
       created_at: item.created_at,
+      age_seconds: Math.max(0, Math.floor((Date.now() - Date.parse(String(item.created_at ?? ''))) / 1000)) || 0,
+      is_new_account: isNewTronAccount((withdrawal?.user as { created_at?: string | null } | null | undefined)?.created_at),
       payable_here: item.network === network && mainnetAllowed,
       reference: withdrawal?.reference ?? null,
       amount_naira: toNumberOrNull(withdrawal?.amount_naira),
@@ -117,6 +120,7 @@ export async function GET() {
       cashFeeNaira: toNumberOrNull(rules.cashFeeNaira) ?? 0,
     },
     settings: settings ? serializeSettings(settings) : null,
+    explorerBase: settings?.explorer_base?.trim() || DEFAULT_EXPLORER_BASE[network],
     rate,
     rateError,
     wallet,

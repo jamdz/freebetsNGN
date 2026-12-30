@@ -11,32 +11,19 @@ export async function POST(request: Request) {
 
   const db = auth.supabase
   const ids = body.ids as string[]
-  // TRX payouts waiting for manual review must be confirmed one by one in TRX payouts.
+  // TRX payouts are approved only from TRX Payouts (password + TOTP + audit).
   const { data: tronWithdrawals } = await db.from('withdrawals').select('id').in('id', ids).eq('method', 'tron')
-  const tronIds = (tronWithdrawals ?? []).map((row) => row.id as string)
-  const blocked = new Set<string>()
-  if (tronIds.length) {
-    const { data: items } = await db.from('tron_payout_items').select('withdrawal_id,status').in('withdrawal_id', tronIds)
-    const itemsByWithdrawal = new Map((items ?? []).map((item) => [item.withdrawal_id as string, item.status as string]))
-    for (const id of tronIds) {
-      const status = itemsByWithdrawal.get(id)
-      if (status !== 'awaiting_approval' && status !== 'approved') blocked.add(id)
-    }
-  }
+  const tronIds = new Set((tronWithdrawals ?? []).map((row) => row.id as string))
 
   const results = []
   for (const id of ids) {
-    if (blocked.has(id)) {
-      results.push({ id, ok: false, error: 'TRX payout needs manual review or is not awaiting approval. Use TRX payouts.' })
+    if (tronIds.has(id)) {
+      results.push({ id, ok: false, error: 'TRX payouts are approved in TRX Payouts.' })
       continue
     }
     const result = await db.rpc('admin_update_withdrawal', adminUpdateWithdrawalParams({ withdrawalId: id, action: 'approve', admin: process.env.ADMIN_EMAIL }))
     const payload = (Array.isArray(result.data) ? result.data[0] : result.data) as { error?: string } | null
-    const ok = !result.error && !payload?.error
-    if (ok && tronIds.includes(id)) {
-      await db.from('tron_payout_items').update({ status: 'approved', updated_at: new Date().toISOString() }).eq('withdrawal_id', id).eq('status', 'awaiting_approval')
-    }
-    results.push({ id, ok, error: result.error?.message ?? payload?.error })
+    results.push({ id, ok: !result.error && !payload?.error, error: result.error?.message ?? payload?.error })
   }
   return NextResponse.json({ results })
 }

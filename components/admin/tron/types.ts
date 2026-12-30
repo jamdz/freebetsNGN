@@ -100,6 +100,8 @@ export type TronItem = {
   last_attempt_at: string | null
   sent_at: string | null
   created_at: string
+  age_seconds: number
+  is_new_account: boolean
   payable_here: boolean
   reference: string | null
   amount_naira: number | null
@@ -107,7 +109,7 @@ export type TronItem = {
   withdrawal_status: string | null
   reject_reason: string | null
   provider_reference: string | null
-  user: { nickname?: string | null; email?: string | null } | null
+  user: { nickname?: string | null; email?: string | null; created_at?: string | null } | null
 }
 
 export type Overview = {
@@ -120,6 +122,7 @@ export type Overview = {
   tronEnabled: boolean
   rules: { paused: boolean; minCashNaira: number; cashFeeNaira: number }
   settings: SerializedSettings | null
+  explorerBase: string
   rate: RateInfo | null
   rateError: string | null
   wallet: PublicTronWallet

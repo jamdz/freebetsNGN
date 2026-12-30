@@ -139,7 +139,7 @@ async function finalizeSent(db: Db, withdrawal: WithdrawalRow, item: PayoutItem,
     fee_sun: info && typeof info.fee === 'number' ? info.fee : item.fee_sun,
     last_error: null,
   })
-  await queueNotification('withdrawal_tron_sent', withdrawal.user_id, { amount: `${formatTrx(trxSun)} TRX`, reference: txid })
+  await queueNotification('tron_withdrawal_sent', withdrawal.user_id, { amount: `${formatTrx(trxSun)} TRX`, reference: txid })
   return { ok: true, status: 'sent', txid, trxSun: trxSun.toString(), confirmed: Boolean(info) }
 }
 
