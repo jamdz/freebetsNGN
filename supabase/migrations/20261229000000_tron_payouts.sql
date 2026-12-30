@@ -31,7 +31,9 @@ create table if not exists public.tron_payout_settings (
   updated_by text
 );
 
-insert into public.tron_payout_settings (id) values (true) on conflict (id) do nothing;
+insert into public.tron_payout_settings (id)
+select true
+where not exists (select 1 from public.tron_payout_settings where id);
 
 create table if not exists public.tron_payout_wallet (
   id boolean primary key default true check (id),
@@ -102,7 +104,11 @@ update public.app_config
 
 -- 4. Email templates for the new notification events --------------------------------------
 
-insert into public.message_templates (event_key, channel, enabled, subject, body) values
+-- The live message_templates table has no unique constraint on (event_key, channel), so
+-- ON CONFLICT cannot target it. Insert only events that do not exist yet instead.
+insert into public.message_templates (event_key, channel, enabled, subject, body)
+select v.event_key, v.channel, v.enabled, v.subject, v.body
+from (values
   ('withdrawal_tron_new_address', 'email', true, 'Confirm your new TRX payout address',
    'Hi {nickname}, you requested a TRX withdrawal of ₦{amount} to a wallet address we have not paid before. For your security this payout is under review. Reference {reference}. If this was not you, contact support immediately.'),
   ('withdrawal_tron_sent', 'email', true, 'Your TRX payout was sent',
@@ -111,7 +117,25 @@ insert into public.message_templates (event_key, channel, enabled, subject, body
    'Hi {nickname}, your TRX withdrawal {reference} was declined: {reason}. The amount was returned to your balance.'),
   ('withdrawal_tron_failed', 'email', true, 'Your TRX payout needs attention',
    'Hi {nickname}, we could not complete the TRX payout for {reference}. Our team will review it and try again. No action is needed from you.')
-on conflict (event_key, channel) do nothing;
+) as v(event_key, channel, enabled, subject, body)
+where not exists (
+  select 1 from public.message_templates t
+  where t.event_key = v.event_key and t.channel = v.channel
+);
+
+-- The admin templates screen upserts on (event_key, channel), so make that key unique
+-- when the existing rows allow it. Skipped when duplicates are already present.
+do $$
+begin
+  if exists (
+    select 1 from public.message_templates group by event_key, channel having count(*) > 1
+  ) then
+    raise notice 'Skipped unique index on message_templates (event_key, channel): duplicate rows exist.';
+  else
+    create unique index if not exists message_templates_event_key_channel_key
+      on public.message_templates (event_key, channel);
+  end if;
+end $$;
 
 -- 5. create_withdrawal: accept 'tron' with the bank-style cash rules ----------------------
 -- Changes versus the live body:
@@ -269,8 +293,8 @@ begin
 
   if p_method = 'tron' then
     insert into public.tron_payout_items (withdrawal_id, user_id, address)
-    values (v_id, p_user_id, p_account_number)
-    on conflict (withdrawal_id) do nothing;
+    select v_id, p_user_id, p_account_number
+    where not exists (select 1 from public.tron_payout_items where withdrawal_id = v_id);
   end if;
 
   if v_take_cash > 0 then
