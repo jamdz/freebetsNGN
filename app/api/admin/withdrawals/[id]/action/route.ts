@@ -5,6 +5,7 @@ import { queueNotification } from '@/lib/notifications'
 import { sendAirtime } from '@/lib/providers/airtime'
 import { sendTransfer } from '@/lib/providers/bank'
 import { formatTrx } from '@/lib/tron/amount'
+import { adminUpdateWithdrawalParams } from '@/lib/tron/withdrawal-rpc'
 
 const schema = z.object({
   action: z.enum(['approve', 'processing', 'mark_sent', 'fail', 'hold', 'retry', 'reject', 'send_api', 'pay_api']),
@@ -42,7 +43,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       if (parsed.data.action === 'send_api') await sendAirtime(withdrawal.network, withdrawal.phone, Number(withdrawal.amount_naira), withdrawal.reference ?? withdrawalId)
       else await sendTransfer({ bankCode: '', accountNumber: withdrawal.account_number, amount: Number(withdrawal.amount_naira), reference: withdrawal.reference ?? withdrawalId }, withdrawal.reference ?? withdrawalId)
     } catch {
-      await db.rpc('admin_update_withdrawal', { p_withdrawal_id: withdrawalId, p_action: 'fail', p_reference: null, p_reason: 'Payout provider failed', p_admin: admin })
+      await db.rpc('admin_update_withdrawal', adminUpdateWithdrawalParams({ withdrawalId, action: 'fail', reason: 'Payout provider failed', admin }))
       return NextResponse.json({ error: 'Payout provider failed' }, { status: 502 })
     }
   }
@@ -59,13 +60,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 
   const mappedAction = parsed.data.action === 'send_api' || parsed.data.action === 'pay_api' ? 'mark_sent' : parsed.data.action
-  const { data, error } = await db.rpc('admin_update_withdrawal', {
-    p_withdrawal_id: withdrawalId,
-    p_action: mappedAction,
-    p_reference: parsed.data.reference ?? null,
-    p_reason: parsed.data.reason ?? null,
-    p_admin: admin,
-  })
+  const { data, error } = await db.rpc('admin_update_withdrawal', adminUpdateWithdrawalParams({
+    withdrawalId,
+    action: mappedAction,
+    reference: parsed.data.reference ?? null,
+    reason: parsed.data.reason ?? null,
+    admin,
+  }))
   if (error) return NextResponse.json({ error: error.message }, { status: 409 })
   const payload = (Array.isArray(data) ? data[0] : data) as { error?: string } | null
   if (payload?.error) return NextResponse.json({ error: payload.error }, { status: 409 })

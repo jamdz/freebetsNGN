@@ -6,6 +6,7 @@ import { canUseTronNetwork, getTronNetwork, type TronNetwork } from './config'
 import { broadcastTronTransaction, createTrxTransferTransaction, getTronBalanceSun, getTronTransactionInfo, type TronTransactionInfo } from './rpc'
 import { decryptWalletKey, signTronTransaction, tronAddressFromPrivateKey } from './keys'
 import { loadTronSettings, resolveTronRate, type ResolvedTronRate, type TronPayoutSettings } from './rates'
+import { adminUpdateWithdrawalParams } from '@/lib/tron/withdrawal-rpc'
 
 type Db = ReturnType<typeof createAdminClient>
 
@@ -78,13 +79,13 @@ async function updateItem(db: Db, withdrawalId: string, patch: Partial<PayoutIte
 type WithdrawalAction = 'approve' | 'processing' | 'mark_sent' | 'fail' | 'hold' | 'retry' | 'reject'
 
 async function adminWithdrawalAction(db: Db, withdrawalId: string, action: WithdrawalAction, actor: string, reference: string | null = null): Promise<{ ok: boolean; error?: string }> {
-  const { data, error } = await db.rpc('admin_update_withdrawal', {
-    p_withdrawal_id: withdrawalId,
-    p_action: action,
-    p_reference: reference,
-    p_reason: null,
-    p_admin: actorIsValid(actor),
-  })
+  const { data, error } = await db.rpc('admin_update_withdrawal', adminUpdateWithdrawalParams({
+    withdrawalId,
+    action,
+    reference,
+    reason: null,
+    admin: actorIsValid(actor),
+  }))
   if (error) return { ok: false, error: error.message }
   const payload = (Array.isArray(data) ? data[0] : data) as { error?: string } | null
   if (payload?.error) return { ok: false, error: payload.error }

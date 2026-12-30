@@ -10,6 +10,7 @@ import { getTronNetwork } from '@/lib/server/tron/config'
 import { isTronContractAddress } from '@/lib/server/tron/rpc'
 import { loadTronSettings, resolveTronRate } from '@/lib/server/tron/rates'
 import { quoteEstimate, quoteRateFields } from '@/lib/server/tron/payout'
+import { createWithdrawalParams } from '@/lib/tron/withdrawal-rpc'
 
 const schema = z.object({
   method: z.enum(['airtime', 'bank', 'tron']),
@@ -139,18 +140,18 @@ export async function POST(request: Request) {
     tron = check
   }
 
-  const { data, error } = await supabase.rpc('create_withdrawal', {
-    p_user_id: user.id,
-    p_method: body.data.method,
-    p_amount: body.data.amount,
-    p_network: body.data.network ?? null,
-    p_phone: body.data.phone_number ?? null,
-    p_bank_name: body.data.bank_name ?? null,
-    p_account_number: tron ? tron.address : body.data.account_number ?? null,
-    p_account_name: body.data.account_name ?? null,
-    p_name_match: body.data.name_match ?? false,
-    p_idempotency_key: key,
-  })
+  const { data, error } = await supabase.rpc('create_withdrawal', createWithdrawalParams({
+    userId: user.id,
+    method: body.data.method,
+    amount: body.data.amount,
+    network: body.data.network ?? null,
+    phoneNumber: body.data.phone_number ?? null,
+    bankName: body.data.bank_name ?? null,
+    accountNumber: tron ? tron.address : body.data.account_number ?? null,
+    accountName: body.data.account_name ?? null,
+    nameMatch: body.data.name_match ?? null,
+    idempotencyKey: key,
+  }))
   if (error) {
     if (error.message.includes('withdrawals_method_check')) return NextResponse.json({ error: 'TRX withdrawals are temporarily unavailable.' }, { status: 503 })
     return NextResponse.json({ error: error.message }, { status: 409 })
