@@ -5,10 +5,11 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { buildPagination, parsePagination } from '@/lib/admin-pagination'
 import { queueNotification } from '@/lib/notifications'
 import { isZeroTronAddress, normalizeTronAddress } from '@/lib/tron/address'
-import { MAX_PAYOUT_SUN } from '@/lib/tron/amount'
+import { MAX_PAYOUT_SUN, toWholeBigInt } from '@/lib/tron/amount'
 import { getTronNetwork } from '@/lib/server/tron/config'
 import { isTronContractAddress } from '@/lib/server/tron/rpc'
-import { loadTronSettings, resolveTronRate } from '@/lib/server/tron/rates'
+import { loadTronSettings, type TronPayoutSettings } from '@/lib/server/tron/settings'
+import { resolveTronRate } from '@/lib/server/tron/rate'
 import { quoteEstimate, quoteRateFields } from '@/lib/server/tron/payout'
 import { createWithdrawalParams } from '@/lib/tron/withdrawal-rpc'
 
@@ -53,9 +54,36 @@ export async function GET(request: Request) {
   })
 }
 
+type TronReviewReason = 'new_address' | 'above_review_threshold' | null
+
 type TronCheck =
   | { ok: false; response: NextResponse }
-  | { ok: true; network: 'nile' | 'mainnet'; address: string; estimateSun: bigint; rateFields: ReturnType<typeof quoteRateFields>; isNewAddress: boolean }
+  | { ok: true; network: 'nile' | 'mainnet'; address: string; estimateSun: bigint; rateFields: ReturnType<typeof quoteRateFields>; isNewAddress: boolean; reviewReason: TronReviewReason }
+
+/** Start of the current day in Africa/Lagos (UTC+1, no DST) as an ISO timestamp. */
+function lagosDayStartIso(now = new Date()): string {
+  const lagos = new Date(now.getTime() + 60 * 60 * 1000)
+  return new Date(Date.UTC(lagos.getUTCFullYear(), lagos.getUTCMonth(), lagos.getUTCDate()) - 60 * 60 * 1000).toISOString()
+}
+
+async function dailyTronLimitError(db: ReturnType<typeof createAdminClient>, userId: string, amount: number, settings: TronPayoutSettings): Promise<string | null> {
+  const perUser = toWholeBigInt(settings.per_user_daily_ngn)
+  const global = toWholeBigInt(settings.global_daily_ngn)
+  if (!perUser && !global) return null
+  const since = lagosDayStartIso()
+  const sum = (rows: Array<{ amount_naira: unknown }> | null) => (rows ?? []).reduce((total, row) => total + (toWholeBigInt(row.amount_naira) ?? 0n), 0n)
+  if (perUser) {
+    const { data, error } = await db.from('withdrawals').select('amount_naira').eq('user_id', userId).eq('method', 'tron').neq('status', 'rejected').gte('created_at', since)
+    if (error) return 'Unable to verify your daily TRX limit right now. Try again shortly.'
+    if (sum(data) + BigInt(amount) > perUser) return `This would pass your daily TRX withdrawal limit of ₦${perUser.toString()}.`
+  }
+  if (global) {
+    const { data, error } = await db.from('withdrawals').select('amount_naira').eq('method', 'tron').neq('status', 'rejected').gte('created_at', since)
+    if (error) return 'Unable to verify the TRX payout limit right now. Try again shortly.'
+    if (sum(data) + BigInt(amount) > global) return 'TRX payouts have reached today\u2019s limit. Try again tomorrow.'
+  }
+  return null
+}
 
 async function prepareTronRequest(userId: string, amount: number, rawAddress: string | undefined): Promise<TronCheck> {
   const address = normalizeTronAddress(rawAddress)
@@ -72,6 +100,14 @@ async function prepareTronRequest(userId: string, amount: number, rawAddress: st
   const db = createAdminClient()
   const settings = await loadTronSettings(db)
   if (!settings) return { ok: false, response: NextResponse.json({ error: 'TRX withdrawals are temporarily unavailable.' }, { status: 503 }) }
+  if (settings.paused) return { ok: false, response: NextResponse.json({ error: 'TRX payouts are paused right now. Try again later.' }, { status: 503 }) }
+
+  const maxPerWithdrawal = toWholeBigInt(settings.max_per_withdrawal_ngn)
+  if (maxPerWithdrawal && BigInt(amount) > maxPerWithdrawal) {
+    return { ok: false, response: NextResponse.json({ error: `The most you can withdraw in one TRX payout is \u20a6${maxPerWithdrawal.toString()}.` }, { status: 400 }) }
+  }
+  const limitError = await dailyTronLimitError(db, userId, amount, settings)
+  if (limitError) return { ok: false, response: NextResponse.json({ error: limitError }, { status: 400 }) }
 
   const [walletResult, blockedResult, contractResult] = await Promise.all([
     db.from('tron_payout_wallet').select('address').eq('id', true).maybeSingle(),
@@ -112,7 +148,11 @@ async function prepareTronRequest(userId: string, amount: number, rawAddress: st
     isNewAddress = !(paid?.length)
   }
 
-  return { ok: true, network, address, estimateSun, rateFields: quoteRateFields(resolved.rate), isNewAddress }
+  const threshold = toWholeBigInt(settings.review_threshold_ngn)
+  const aboveReviewThreshold = Boolean(threshold && threshold > 0n && BigInt(amount) >= threshold)
+  const reviewReason: TronReviewReason = isNewAddress ? 'new_address' : aboveReviewThreshold ? 'above_review_threshold' : null
+
+  return { ok: true, network, address, estimateSun, rateFields: quoteRateFields(resolved.rate), isNewAddress, reviewReason }
 }
 
 export async function POST(request: Request) {
@@ -162,12 +202,12 @@ export async function POST(request: Request) {
 
   if (tron && !result.idempotent) {
     const db = createAdminClient()
-    const status = tron.isNewAddress ? 'manual_review' : 'awaiting_approval'
+    const status = tron.reviewReason ? 'manual_review' : 'awaiting_approval'
     const { error: itemError } = await db.from('tron_payout_items').update({
       network: tron.network,
       is_new_address: tron.isNewAddress,
       status,
-      review_reason: tron.isNewAddress ? 'new_address' : null,
+      review_reason: tron.reviewReason,
       estimate_trx_sun: tron.estimateSun.toString(),
       ...tron.rateFields,
       updated_at: new Date().toISOString(),
@@ -186,7 +226,7 @@ export async function POST(request: Request) {
         address: tron.address,
         network: tron.network,
         estimate_trx_sun: tron.estimateSun.toString(),
-        review_required: tron.isNewAddress,
+        review_required: Boolean(tron.reviewReason),
       },
     }, { status: 201 })
   }

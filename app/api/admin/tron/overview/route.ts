@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server'
 import { requireAdminApi } from '@/lib/admin-api'
-import { canUseTronNetwork, getTronNetwork, type TronNetwork } from '@/lib/server/tron/config'
-import { loadTronSettings, resolveTronRate } from '@/lib/server/tron/rates'
+import { canUseTronNetwork, getTronNetwork, isTronProduction, type TronNetwork } from '@/lib/server/tron/config'
+import { loadTronSettings } from '@/lib/server/tron/settings'
+import { resolveTronRate } from '@/lib/server/tron/rate'
+import { getPublicWallet } from '@/lib/server/tron/wallet'
+import { serializeRate, serializeSettings } from '@/lib/server/tron/serialize'
 
 function toNumberOrNull(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null
@@ -33,7 +36,7 @@ export async function GET() {
   const [settings, rulesResult, walletResult, blockedResult, itemsResult] = await Promise.all([
     loadTronSettings(db),
     db.from('app_config').select('withdrawal_rules').eq('id', true).maybeSingle(),
-    db.from('tron_payout_wallet').select('network,address,updated_at,updated_by').eq('id', true).maybeSingle(),
+    getPublicWallet(db).catch(() => null),
     db.from('tron_blocked_addresses').select('address,reason,created_at').order('created_at', { ascending: false }).limit(100),
     db.from('tron_payout_items').select('*').order('created_at', { ascending: false }).limit(60),
   ])
@@ -41,18 +44,13 @@ export async function GET() {
   const rules = (rulesResult.data?.withdrawal_rules ?? {}) as Record<string, unknown>
   const migrationApplied = Boolean(settings)
 
-  let rate: { ngn_per_trx_micro: number; usd_per_trx_micro: number | null; base_ngn_per_trx_micro: number; source: string; at: string } | null = null
+  let rate: ReturnType<typeof serializeRate> | null = null
   let rateError: string | null = null
   if (settings) {
-    const resolved = await resolveTronRate(db, settings, { allowFetch: true })
+    // Overview never fetches a rate; the admin refreshes it explicitly.
+    const resolved = await resolveTronRate(db, settings, { allowFetch: false })
     if ('error' in resolved) rateError = resolved.error
-    else rate = {
-      ngn_per_trx_micro: Number(resolved.rate.ngnPerTrxMicro),
-      usd_per_trx_micro: resolved.rate.usdPerTrxMicro === null ? null : Number(resolved.rate.usdPerTrxMicro),
-      base_ngn_per_trx_micro: Number(resolved.rate.baseNgnPerTrxMicro),
-      source: resolved.rate.source,
-      at: resolved.rate.at,
-    }
+    else rate = serializeRate(resolved.rate)
   }
 
   const rawItems = (itemsResult.data ?? []) as Array<Record<string, unknown>>
@@ -101,9 +99,9 @@ export async function GET() {
     }
   })
 
-  const wallet = walletResult.data
-    ? { configured: true, address: walletResult.data.address as string, network: walletResult.data.network as string, updated_at: walletResult.data.updated_at as string, updated_by: walletResult.data.updated_by as string | null }
-    : { configured: false, address: null, network: null, updated_at: null, updated_by: null }
+  const wallet = walletResult ?? {
+    configured: false, address: null, fingerprint: null, key_set: false, key_version: null, network: null, updated_at: null, updated_by: null,
+  }
 
   return NextResponse.json({
     migrationApplied,
@@ -111,27 +109,14 @@ export async function GET() {
     network,
     testnet: network === 'nile',
     mainnetAllowed,
+    production: isTronProduction(),
     tronEnabled: rules.tronEnabled === true,
     rules: {
       paused: rules.paused === true,
       minCashNaira: toNumberOrNull(rules.minCashNaira) ?? 0,
       cashFeeNaira: toNumberOrNull(rules.cashFeeNaira) ?? 0,
     },
-    settings: settings ? {
-      rate_source: settings.rate_source,
-      manual_ngn_per_trx_micro: toNumberOrNull(settings.manual_ngn_per_trx_micro),
-      manual_usd_per_trx_micro: toNumberOrNull(settings.manual_usd_per_trx_micro),
-      manual_rates_updated_at: settings.manual_rates_updated_at,
-      markup_bps: settings.markup_bps,
-      max_rate_age_minutes: settings.max_rate_age_minutes,
-      compute_rate_at: settings.compute_rate_at,
-      deviation_threshold_bps: settings.deviation_threshold_bps,
-      auto_batch_enabled: settings.auto_batch_enabled,
-      auto_batch_max_items: settings.auto_batch_max_items,
-      cached_rate_at: settings.cached_rate_at,
-      updated_at: settings.updated_at,
-      updated_by: settings.updated_by,
-    } : null,
+    settings: settings ? serializeSettings(settings) : null,
     rate,
     rateError,
     wallet,
