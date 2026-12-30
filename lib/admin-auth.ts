@@ -202,5 +202,18 @@ export async function verifyAdminSession(value?: string | null, request?: Reques
 }
 
 export async function hasAdminSession(request?: Request) { return verifyAdminSession((await cookies()).get(ADMIN_COOKIE)?.value, request) }
+
+export function getAdminSessionMode(value?: string | null): 'stateful' | 'stateless' | null {
+  const payload = decode(value)
+  if (!payload) return null
+  return payload.mode === 'stateless' ? 'stateless' : 'stateful'
+}
+
+/** True only for a database-backed admin session. Preview/stateless cookies are rejected. */
+export async function hasStatefulAdminSession(request?: Request) {
+  const value = (await cookies()).get(ADMIN_COOKIE)?.value
+  if (getAdminSessionMode(value) !== 'stateful') return false
+  return await verifyAdminSession(value, request)
+}
 export async function requireAdminSession(request?: Request) { if (!(await hasAdminSession(request))) throw new Error('UNAUTHORIZED') }
 export const adminCookieOptions = { httpOnly: true, secure: true, sameSite: 'strict' as const, path: '/', maxAge: 30 * 24 * 60 * 60 }

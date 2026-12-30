@@ -4,7 +4,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { buildPagination, parsePagination } from '@/lib/admin-pagination'
 import { parseWalletSummary } from '@/lib/wallet'
 import { getTronNetwork, isTronTestnet } from '@/lib/server/tron/config'
-import { loadTronSettings, resolveTronRate } from '@/lib/server/tron/rates'
+import { loadTronSettings } from '@/lib/server/tron/settings'
+import { resolveTronRate } from '@/lib/server/tron/rate'
 
 export async function GET(request: Request) {
   const supabase = await createClient()
@@ -51,6 +52,8 @@ export async function GET(request: Request) {
       const settings = await loadTronSettings(admin)
       if (!settings) {
         tron = { enabled: false, network, testnet: isTronTestnet(), rate: null, error: 'TRX withdrawals are temporarily unavailable.' }
+      } else if (settings.paused) {
+        tron = { enabled: true, network, testnet: isTronTestnet(), rate: null, error: 'TRX payouts are paused right now. Try again later.' }
       } else {
         const resolved = await resolveTronRate(admin, settings, { allowFetch: true })
         tron = 'error' in resolved
@@ -61,7 +64,7 @@ export async function GET(request: Request) {
               testnet: isTronTestnet(),
               rate: {
                 ngn_per_trx_micro: Number(resolved.rate.ngnPerTrxMicro),
-                usd_per_trx_micro: resolved.rate.usdPerTrxMicro === null ? null : Number(resolved.rate.usdPerTrxMicro),
+                usd_per_trx_micro: Number(resolved.rate.usdPerTrxMicro),
                 source: resolved.rate.source,
                 at: resolved.rate.at,
               },

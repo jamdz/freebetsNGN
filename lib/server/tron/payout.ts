@@ -3,9 +3,12 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { queueNotification } from '@/lib/notifications'
 import { deviationBps, formatTrx, MAX_PAYOUT_SUN, quoteSunForNaira, toWholeBigInt } from '@/lib/tron/amount'
 import { canUseTronNetwork, getTronNetwork, type TronNetwork } from './config'
-import { broadcastTronTransaction, createTrxTransferTransaction, getTronBalanceSun, getTronTransactionInfo, type TronTransactionInfo } from './rpc'
-import { decryptWalletKey, signTronTransaction, tronAddressFromPrivateKey } from './keys'
-import { loadTronSettings, resolveTronRate, type ResolvedTronRate, type TronPayoutSettings } from './rates'
+import { broadcastTronTransaction, createTrxTransferTransaction, getTronTransactionInfo, type TronTransactionInfo } from './rpc'
+import { getBalanceSun } from './client'
+import { estimateTrxTransferCost } from './fees'
+import { getPublicWallet, signTronTransactionWithWallet } from './wallet'
+import { deviationThresholdBps, loadTronSettings, type TronPayoutSettings } from './settings'
+import { resolveTronRate, type ResolvedTronRate } from './rate'
 import { adminUpdateWithdrawalParams } from '@/lib/tron/withdrawal-rpc'
 
 type Db = ReturnType<typeof createAdminClient>
@@ -95,7 +98,7 @@ async function adminWithdrawalAction(db: Db, withdrawalId: string, action: Withd
 function rateFields(rate: ResolvedTronRate) {
   return {
     final_ngn_per_trx_micro: Number(rate.ngnPerTrxMicro),
-    final_usd_per_trx_micro: rate.usdPerTrxMicro === null ? null : Number(rate.usdPerTrxMicro),
+    final_usd_per_trx_micro: Number(rate.usdPerTrxMicro),
     final_rate_source: rate.source,
     final_rate_at: rate.at,
   }
@@ -104,7 +107,7 @@ function rateFields(rate: ResolvedTronRate) {
 function quoteRateFields(rate: ResolvedTronRate) {
   return {
     quote_ngn_per_trx_micro: Number(rate.ngnPerTrxMicro),
-    quote_usd_per_trx_micro: rate.usdPerTrxMicro === null ? null : Number(rate.usdPerTrxMicro),
+    quote_usd_per_trx_micro: Number(rate.usdPerTrxMicro),
     quote_rate_source: rate.source,
     quote_rate_at: rate.at,
   }
@@ -266,6 +269,10 @@ export async function sendTronPayout(withdrawalId: string, options: { actor: str
   if (item.status === 'awaiting_approval') return { ok: false, code: 'bad_status', error: 'Approve the withdrawal before sending TRX.' }
   if (item.status === 'cancelled') return { ok: false, code: 'bad_status', error: 'This payout was cancelled.' }
 
+  const settings: TronPayoutSettings | null = await loadTronSettings(db)
+  if (!settings) return { ok: false, code: 'config', error: 'TRX payout settings are not available. Apply the wallet vault migration first.' }
+  if (settings.paused) return { ok: false, code: 'paused', error: 'TRX payouts are paused. Turn off the kill switch in TRX Payouts before sending.' }
+
   // Claim the item so two admins (or an admin and a batch) can never build competing transactions.
   const claim = await db
     .from('tron_payout_items')
@@ -287,51 +294,33 @@ export async function sendTronPayout(withdrawalId: string, options: { actor: str
     await updateItem(db, withdrawalId, { ...patch, status })
   }
 
-  const settings: TronPayoutSettings | null = await loadTronSettings(db)
-  if (!settings) {
-    await release('approved', { last_error: 'TRX payout settings are not available' })
-    return { ok: false, code: 'config', error: 'TRX payout settings are not available. Apply the TRON migration first.' }
-  }
-
   const estimateSun = toWholeBigInt(item.estimate_trx_sun) ?? 0n
-  let finalSun = 0n
-  let finalRatePatch: Partial<PayoutItem> = {}
-
-  if (settings.compute_rate_at === 'request' && estimateSun > 0n && toWholeBigInt(item.quote_ngn_per_trx_micro)) {
-    finalSun = estimateSun
-    finalRatePatch = {
-      final_ngn_per_trx_micro: item.quote_ngn_per_trx_micro,
-      final_usd_per_trx_micro: item.quote_usd_per_trx_micro,
-      final_rate_source: item.quote_rate_source,
-      final_rate_at: item.quote_rate_at,
-    }
-  } else {
-    const resolved = await resolveTronRate(db, settings, { allowFetch: true })
-    if ('error' in resolved) {
-      await release('manual_review', { review_reason: 'rate_unavailable', last_error: resolved.error })
-      return { ok: false, code: 'rate_unavailable', error: `${resolved.error}. The payout was moved to manual review.` }
-    }
-    const rate = resolved.rate
-    try {
-      finalSun = quoteSunForNaira(amountNaira, rate.ngnPerTrxMicro)
-    } catch {
-      await release('manual_review', { review_reason: 'rate_unavailable', last_error: 'Unable to compute the TRX amount' })
-      return { ok: false, code: 'rate_unavailable', error: 'Unable to compute the TRX amount. The payout was moved to manual review.' }
-    }
-    if (finalSun <= 0n || finalSun > MAX_PAYOUT_SUN) {
-      await release('manual_review', { review_reason: 'amount_out_of_range', last_error: 'TRX amount is outside the allowed range' })
-      return { ok: false, code: 'amount_out_of_range', error: 'The TRX amount is outside the allowed range. The payout was moved to manual review.' }
-    }
-    const moved = !item.rate_override_approved && estimateSun > 0n && deviationBps(estimateSun, finalSun) > settings.deviation_threshold_bps
-    finalRatePatch = { ...rateFields(rate), final_trx_sun: finalSun.toString() }
-    if (moved) {
-      await release('manual_review', { ...finalRatePatch, review_reason: 'rate_deviation', last_error: 'Rate moved beyond the allowed deviation' })
-      return { ok: false, code: 'rate_deviation', trxSun: finalSun.toString(), error: 'The TRX rate moved beyond the allowed deviation. Confirm the new quote in manual review before sending.' }
-    }
+  const resolved = await resolveTronRate(db, settings, { allowFetch: true })
+  if ('error' in resolved) {
+    await release('manual_review', { review_reason: 'rate_unavailable', last_error: resolved.error })
+    return { ok: false, code: 'rate_unavailable', error: `${resolved.error}. The payout was moved to manual review.` }
+  }
+  const rate = resolved.rate
+  let finalSun: bigint
+  try {
+    finalSun = quoteSunForNaira(amountNaira, rate.ngnPerTrxMicro)
+  } catch {
+    await release('manual_review', { review_reason: 'rate_unavailable', last_error: 'Unable to compute the TRX amount' })
+    return { ok: false, code: 'rate_unavailable', error: 'Unable to compute the TRX amount. The payout was moved to manual review.' }
+  }
+  if (finalSun <= 0n || finalSun > MAX_PAYOUT_SUN) {
+    await release('manual_review', { review_reason: 'amount_out_of_range', last_error: 'TRX amount is outside the allowed range' })
+    return { ok: false, code: 'amount_out_of_range', error: 'The TRX amount is outside the allowed range. The payout was moved to manual review.' }
+  }
+  const finalRatePatch: Partial<PayoutItem> = { ...rateFields(rate), final_trx_sun: finalSun.toString() }
+  const moved = !item.rate_override_approved && estimateSun > 0n && deviationBps(estimateSun, finalSun) > deviationThresholdBps(settings)
+  if (moved) {
+    await release('manual_review', { ...finalRatePatch, review_reason: 'rate_deviation', last_error: 'Rate moved beyond the allowed deviation' })
+    return { ok: false, code: 'rate_deviation', trxSun: finalSun.toString(), error: 'The TRX rate moved beyond the allowed deviation. Confirm the new quote in manual review before sending.' }
   }
 
-  const { data: wallet, error: walletError } = await db.from('tron_payout_wallet').select('network,address,encrypted_private_key').eq('id', true).maybeSingle()
-  if (walletError || !wallet) {
+  const wallet = await getPublicWallet(db)
+  if (!wallet.configured || !wallet.address) {
     await release('approved', { ...finalRatePatch, last_error: 'Payout wallet is not configured' })
     return { ok: false, code: 'wallet_missing', error: 'The TRON payout wallet is not configured.' }
   }
@@ -340,37 +329,44 @@ export async function sendTronPayout(withdrawalId: string, options: { actor: str
     return { ok: false, code: 'wallet_network', error: `The saved payout wallet is for ${wallet.network}, but this deployment pays on ${network}.` }
   }
 
-  let privateKey: string
-  try {
-    privateKey = decryptWalletKey(wallet.encrypted_private_key)
-    if (tronAddressFromPrivateKey(privateKey) !== wallet.address) throw new Error('address mismatch')
-  } catch {
-    await release('approved', { ...finalRatePatch, last_error: 'Payout wallet key could not be used' })
-    return { ok: false, code: 'wallet_key', error: 'The saved payout wallet key could not be used. Re-enter the wallet key in TRX payouts.' }
-  }
-
   let balance: bigint
   try {
-    balance = await getTronBalanceSun(network, wallet.address)
+    balance = await getBalanceSun(network, wallet.address)
   } catch (error) {
     await release('approved', { ...finalRatePatch, last_error: shortError(error instanceof Error ? error.message : 'TRON node unavailable') })
     return { ok: false, code: 'node_unavailable', error: 'The TRON node is unavailable right now. Try again shortly.' }
   }
-  if (balance < finalSun) {
-    await release('approved', { ...finalRatePatch, last_error: 'Payout wallet balance is too low' })
-    return { ok: false, code: 'insufficient_balance', error: `The payout wallet balance (${formatTrx(balance)} TRX) cannot cover ${formatTrx(finalSun)} TRX.` }
-  }
 
   let unsigned: Awaited<ReturnType<typeof createTrxTransferTransaction>>
-  let signature: string
   try {
     unsigned = await createTrxTransferTransaction(network, wallet.address, item.address, finalSun)
-    signature = signTronTransaction(unsigned, privateKey)
   } catch (error) {
     await release('approved', { ...finalRatePatch, last_error: shortError(error instanceof Error ? error.message : 'Unable to build the transaction') })
     return { ok: false, code: 'build_failed', error: 'Unable to build the TRX transaction. Try again shortly.' }
   }
-  const signedTx = { txID: unsigned.txID, raw_data: unsigned.raw_data, raw_data_hex: unsigned.raw_data_hex, signature: [signature], visible: true }
+
+  // Chain fees come from live chain parameters; the buffer is an admin setting.
+  let feeReserveSun = 0n
+  try {
+    const cost = await estimateTrxTransferCost({ network, toAddress: item.address, serializedTxHex: unsigned.raw_data_hex })
+    feeReserveSun = cost.totalFeeSun
+  } catch (error) {
+    await release('approved', { ...finalRatePatch, last_error: shortError(error instanceof Error ? error.message : 'Unable to read chain fees') })
+    return { ok: false, code: 'fees_unavailable', error: 'Unable to read TRON network fees right now. Try again shortly.' }
+  }
+  const requiredSun = finalSun + feeReserveSun + (toWholeBigInt(settings.fee_buffer_sun) ?? 0n)
+  if (balance < requiredSun) {
+    await release('approved', { ...finalRatePatch, last_error: 'Payout wallet balance cannot cover amount, fees and buffer' })
+    return { ok: false, code: 'insufficient_balance', error: `The payout wallet needs ${formatTrx(requiredSun)} TRX (amount + chain fees + fee buffer) but holds ${formatTrx(balance)} TRX.` }
+  }
+
+  // The vault key is decrypted inside the signer only; it never reaches this scope.
+  const signed = await signTronTransactionWithWallet(db, { network, unsigned })
+  if (!signed.ok) {
+    await release('approved', { ...finalRatePatch, last_error: shortError(signed.error) })
+    return { ok: false, code: signed.code, error: signed.error }
+  }
+  const signedTx = { txID: unsigned.txID, raw_data: unsigned.raw_data, raw_data_hex: unsigned.raw_data_hex, signature: [signed.signature], visible: true }
 
   if (withdrawal.status === 'approved') {
     const processing = await adminWithdrawalAction(db, withdrawalId, 'processing', actor)
@@ -441,8 +437,9 @@ export async function processTronBatch(options: { actor: string; limit?: number;
 
   const settings = await loadTronSettings(db)
   if (!settings) return summary
-  const limit = Math.min(25, Math.max(1, options.limit ?? settings.auto_batch_max_items))
-  const includeApproved = options.includeApproved !== false
+  const limit = Math.min(100, Math.max(1, options.limit ?? settings.batch_max_items))
+  // The kill switch also stops batch sends; stale broadcasts are still reconciled.
+  const includeApproved = options.includeApproved !== false && !settings.paused
 
   let sendIds: string[] = []
   if (includeApproved) {

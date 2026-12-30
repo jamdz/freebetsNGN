@@ -7,6 +7,9 @@ const publicRoutes = ['/', '/login', '/signup', '/verify', '/auth/callback', '/f
 const publicApiRoutes = ['/api/csp-report', '/api/admin/login', '/api/admin/logout', '/api/admin/session', '/api/auth/status', '/api/auth/resolve-identifier', '/api/ads/config', '/api/offers/config']
 
 function rateLimitPolicy(pathname: string, method: string): RateLimitPolicy | null {
+  if (pathname.startsWith('/api/admin/tron/')) return method === 'GET'
+    ? { scope: 'admin-tron-read', limit: 60, windowSeconds: 60 }
+    : { scope: 'admin-tron-write', limit: 10, windowSeconds: 60 }
   if (pathname === '/api/admin/login') return { scope: 'admin-login', limit: 5, windowSeconds: 900 }
   if (pathname === '/api/predictions') return { scope: 'predictions', limit: 30, windowSeconds: 60 }
   if (pathname === '/api/withdrawals') return method === 'POST'
@@ -55,7 +58,10 @@ export async function proxy(request: NextRequest) {
     const target = pathname.slice(adminPath.length) || '/'
     const rewrite = request.nextUrl.clone()
     rewrite.pathname = `/console-internal${target}`
-    return NextResponse.rewrite(rewrite)
+    // The root layout reads this to keep analytics and custom scripts off admin pages.
+    const adminHeaders = new Headers(request.headers)
+    adminHeaders.set('x-admin-route', '1')
+    return NextResponse.rewrite(rewrite, { request: { headers: adminHeaders } })
   }
   if (pathname === '/ad-frame') return NextResponse.next()
 

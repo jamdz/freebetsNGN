@@ -13,12 +13,14 @@ export async function requireAdminApi() {
   return { supabase: serviceClient() }
 }
 
-function redactAuditDetails(value: unknown): unknown {
+const SENSITIVE_AUDIT_KEY = /secret|password|token|authorization|api.?key|credential|otp|private|mnemonic|seed|passphrase|wif|signing|wallet.?key/i
+
+export function redactAuditDetails(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redactAuditDetails)
   if (!value || typeof value !== 'object') return value
   return Object.fromEntries(Object.entries(value).map(([key, nested]) => [
     key,
-    /secret|password|token|authorization|api.?key|credential|otp/i.test(key) ? '[REDACTED]' : redactAuditDetails(nested),
+    SENSITIVE_AUDIT_KEY.test(key) ? '[REDACTED]' : redactAuditDetails(nested),
   ]))
 }
 
