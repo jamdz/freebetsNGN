@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { requireAdminApi, verifyAdminPasswordForRequest } from '@/lib/admin-api'
+import { adminUpdateWithdrawalParams } from '@/lib/tron/withdrawal-rpc'
 
 export async function POST(request: Request) {
   const auth = await requireAdminApi()
@@ -29,7 +30,7 @@ export async function POST(request: Request) {
       results.push({ id, ok: false, error: 'TRX payout needs manual review or is not awaiting approval. Use TRX payouts.' })
       continue
     }
-    const result = await db.rpc('admin_update_withdrawal', { p_withdrawal_id: id, p_action: 'approve', p_reference: null, p_reason: null, p_admin: process.env.ADMIN_EMAIL })
+    const result = await db.rpc('admin_update_withdrawal', adminUpdateWithdrawalParams({ withdrawalId: id, action: 'approve', admin: process.env.ADMIN_EMAIL }))
     const payload = (Array.isArray(result.data) ? result.data[0] : result.data) as { error?: string } | null
     const ok = !result.error && !payload?.error
     if (ok && tronIds.includes(id)) {
