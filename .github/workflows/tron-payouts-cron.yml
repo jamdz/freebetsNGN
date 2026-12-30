@@ -1,0 +1,35 @@
+name: TRX payout cron
+
+# Vercel Hobby rejects any Vercel cron scheduled more often than once a day, so the
+# 15-minute TRX payout pass runs from GitHub instead. The Vercel cron in vercel.json
+# stays as a once-daily fallback. Both call the same secret-protected route, and
+# processTronBatch claims each payout atomically, so overlapping runs are safe.
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tron-payouts-cron
+  cancel-in-progress: false
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call /api/cron/tron-payouts
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$SITE_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::error::Set repository variable SITE_URL (e.g. https://your-production-domain) and repository secret CRON_SECRET (same value as the Vercel CRON_SECRET env var)."
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error --max-time 90 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "${SITE_URL%/}/api/cron/tron-payouts"
+          echo
