@@ -16,8 +16,8 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const settings = await getSiteSettings()
   // proxy.ts sets this header only when it rewrites the configured admin path.
   const isAdminRoute = (await headers()).get('x-admin-route') === '1'
-  return <html lang="en"><head><meta name="monetag" content="9f56abb22538feaee1fd8dec503a821d" /></head><body style={{'--primary':settings.primary,'--accent':settings.accent} as React.CSSProperties}>
+  return <html lang="en"><head>{!isAdminRoute && <meta name="monetag" content="9f56abb22538feaee1fd8dec503a821d" />}</head><body style={{'--primary':settings.primary,'--accent':settings.accent} as React.CSSProperties}>
     {!isAdminRoute && <Script src="https://quge5.com/88/tag.min.js" data-zone="326400" data-cfasync="false" strategy="lazyOnload" />}
-    <SiteBrandProvider value={{siteName:settings.siteName,tagline:settings.tagline,logoUrl:settings.logoUrl}}><AuthProvider>{children}<PwaRegistration/><AdConsentBanner/>{!isAdminRoute && <ConsentAnalytics enabled={settings.analytics?.enabled??settings.gaEnabled} measurementId={settings.analytics?.measurementId??settings.gaMeasurementId} customScripts={settings.analytics?.customScripts??''} customScriptsEnabled={settings.analytics?.customScriptsEnabled??false}/>}</AuthProvider></SiteBrandProvider>
+    <SiteBrandProvider value={{siteName:settings.siteName,tagline:settings.tagline,logoUrl:settings.logoUrl}}><AuthProvider>{children}<PwaRegistration/>{!isAdminRoute && <AdConsentBanner/>}{!isAdminRoute && <ConsentAnalytics enabled={settings.analytics?.enabled??settings.gaEnabled} measurementId={settings.analytics?.measurementId??settings.gaMeasurementId} customScripts={settings.analytics?.customScripts??''} customScriptsEnabled={settings.analytics?.customScriptsEnabled??false}/>}</AuthProvider></SiteBrandProvider>
   </body></html>
 }

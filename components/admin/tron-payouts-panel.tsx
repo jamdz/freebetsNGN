@@ -111,7 +111,7 @@ export function TronPayoutsPanel({ audit }: { audit: (action: string, target: st
     {data ? <>
       <PayoutQueue data={data} paused={paused} onChanged={async (message) => { notify(message); await refreshAll() }} />
       <BatchLogCard data={data} />
-      <BlocklistCard data={data} onChanged={async (message) => { notify(message); await refreshAll() }} />
+      <BlocklistCard data={data} ask={setPending} audit={audit} onChanged={async (message) => { notify(message); await refreshAll() }} />
     </> : !overview.error && <div className="h-48 animate-pulse rounded-xl bg-muted" />}
 
     <SensitiveActionDialog action={pending} onClose={() => setPending(null)} />

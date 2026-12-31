@@ -6,7 +6,7 @@ import { checkTronAddressPolicy, validateTronAddressFormat } from '@/lib/tron/pa
 import { evaluateTronCaps, lagosDayStartIso } from '@/lib/tron/payout-rules'
 import { createWithdrawalParams } from '@/lib/tron/withdrawal-rpc'
 import { parseTronWithdrawalInput } from '@/lib/tron/withdrawal-input'
-import { getTronNetwork, type TronNetwork } from './config'
+import { canUseTronNetwork, getTronNetwork, type TronNetwork } from './config'
 import { isTronContractAddress } from './rpc'
 import { loadTronSettings } from './settings'
 import { resolveTronRate } from './rate'
@@ -67,6 +67,10 @@ export async function requestTronWithdrawal(args: {
   try {
     network = getTronNetwork()
   } catch {
+    return { ok: false, status: 503, error: 'TRX withdrawals are temporarily unavailable.' }
+  }
+  // Mainnet requests are refused outside Vercel Production, so a preview can never debit a user for a mainnet payout.
+  if (!canUseTronNetwork(network)) {
     return { ok: false, status: 503, error: 'TRX withdrawals are temporarily unavailable.' }
   }
 

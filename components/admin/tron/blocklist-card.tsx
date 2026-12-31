@@ -2,25 +2,37 @@
 
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { AdminPasswordDialog } from '@/components/admin/admin-password-dialog'
 import { sendAdminJson } from './api'
 import { TronCard, inputClass } from './card'
+import type { SensitiveAction } from './sensitive-action-dialog'
 import type { Overview } from './types'
 
-type ConfirmRequest = { title: string; description: string; confirmLabel: string; run: (password: string) => Promise<void> }
+type Props = {
+  data: Overview
+  ask: (action: SensitiveAction) => void
+  audit: (action: string, target: string) => void
+  onChanged: (message: string) => Promise<void>
+}
 
-export function BlocklistCard({ data, onChanged }: { data: Overview; onChanged: (message: string) => Promise<void> }) {
+export function BlocklistCard({ data, ask, audit, onChanged }: Props) {
   const [address, setAddress] = useState('')
   const [reason, setReason] = useState('')
-  const [pending, setPending] = useState<ConfirmRequest | null>(null)
 
-  const mutateList = (action: 'add' | 'remove', target: string, message: string) => setPending({
+  const mutateList = (action: 'add' | 'remove', target: string, message: string) => ask({
     title: action === 'add' ? 'Block this TRON address' : 'Unblock this TRON address',
     description: action === 'add' ? 'Users will not be able to request TRX payouts to this address.' : 'Users will be able to use this address again.',
     confirmLabel: action === 'add' ? 'Block address' : 'Unblock',
-    run: async (password) => {
-      await sendAdminJson('/api/admin/tron/blocklist', 'POST', { admin_password: password, action, address: target, reason: reason.trim() || undefined })
+    danger: action === 'add',
+    run: async ({ password, totp }) => {
+      await sendAdminJson('/api/admin/tron/blocklist', 'POST', {
+        admin_password: password,
+        totp_code: totp,
+        action,
+        address: target,
+        reason: reason.trim() || undefined,
+      })
       if (action === 'add') { setAddress(''); setReason('') }
+      audit(`tron_blocklist_${action}`, target)
       await onChanged(message)
     },
   })
@@ -41,12 +53,5 @@ export function BlocklistCard({ data, onChanged }: { data: Overview; onChanged: 
         <Button size="sm" variant="ghost" onClick={() => mutateList('remove', row.address, 'Address unblocked.')}>Unblock</Button>
       </li>)}
     </ul>}
-    <AdminPasswordDialog
-      open={Boolean(pending)}
-      onOpenChange={(open) => { if (!open) setPending(null) }}
-      title={pending?.title ?? ''}
-      description={pending?.description ?? ''}
-      confirmLabel={pending?.confirmLabel ?? 'Confirm'}
-      onConfirm={async (password) => { if (pending) await pending.run(password) }} />
   </TronCard>
 }
