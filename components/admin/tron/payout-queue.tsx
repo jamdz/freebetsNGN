@@ -106,6 +106,8 @@ export function PayoutQueue({ data, paused, onChanged }: Props) {
     item.status === 'approved' && item.withdrawal_status === 'approved' && item.payable_here
   const canRetry = (item: TronItem) =>
     item.status === 'failed' && item.payable_here && ['failed', 'approved', 'processing'].includes(item.withdrawal_status ?? '')
+  const canCheckStatus = (item: TronItem) =>
+    item.status === 'sending' && Boolean(item.txid) && item.payable_here
   const canSelect = (item: TronItem) => canApprove(item) || canSend(item)
 
   const selectableIds = items.filter(canSelect).map((item) => item.withdrawal_id)
@@ -211,6 +213,20 @@ export function PayoutQueue({ data, paused, onChanged }: Props) {
       setSelected(new Set())
       const { sent, processing, failed } = result.summary
       await onChanged(`TRX send: ${sent} sent, ${processing} awaiting confirmation, ${failed} not sent.`)
+    },
+  })
+
+  const checkStatus = (item: TronItem) => setPending({
+    title: 'Check payout status',
+    description: `Look up transaction ${item.txid ? `${item.txid.slice(0, 10)}…` : ''} on the TRON network. If it is confirmed, the payout and withdrawal are marked Sent and the user is notified. This only re-reads the existing transaction and never creates a new one.`,
+    confirmLabel: 'Check status',
+    run: async ({ password, totp }) => {
+      const result = await sendAdminJson<{ status?: string | null; message?: string | null }>(`/api/admin/tron/payouts/${item.withdrawal_id}`, 'POST', {
+        action: 'check_status',
+        admin_password: password,
+        totp_code: totp,
+      })
+      await onChanged(result.message ?? (result.status === 'sent' ? 'Payout confirmed and marked sent.' : 'Payout is still waiting for confirmation.'))
     },
   })
 
@@ -361,13 +377,14 @@ export function PayoutQueue({ data, paused, onChanged }: Props) {
               <td className="p-3">
                 <div className="flex flex-wrap gap-2">
                   {canApprove(item) && <Button size="sm" onClick={() => approve(item)}>Approve</Button>}
+                  {canCheckStatus(item) && <Button size="sm" variant="outline" onClick={() => checkStatus(item)}>Check status</Button>}
                   {canSend(item) && <Button size="sm" disabled={paused} title={paused ? 'TRX payouts are paused (kill switch on).' : undefined} onClick={() => sendItems([item], 'Send TRX payout')}>Send</Button>}
                   {canRetry(item) && <Button size="sm" variant="outline" disabled={paused} title={paused ? 'TRX payouts are paused (kill switch on).' : undefined} onClick={() => sendItems([item], 'Retry TRX payout')}>Retry</Button>}
                   {canReject(item) && <Button size="sm" variant="outline" onClick={() => reject(item)}>Reject</Button>}
                   {item.address && !alreadyBlocked && <Button size="sm" variant="ghost" onClick={() => block(item)}>Block address</Button>}
                 </div>
                 {status === 'approved' && withdrawalStatus === 'approved' && <p className="text-xs text-muted-foreground">{paused ? 'Paused — resume payouts before sending.' : `${item.attempt_count > 0 ? `${item.attempt_count} failed attempt${item.attempt_count === 1 ? '' : 's'} so far. ` : ''}Approved — not sent yet.`}</p>}
-                {status === 'sending' && <p className="text-xs text-muted-foreground">Waiting for confirmation on chain ({item.attempt_count} attempt{item.attempt_count === 1 ? '' : 's'}).</p>}
+                {status === 'sending' && <p className="text-xs text-muted-foreground">Waiting for confirmation on chain ({item.attempt_count} attempt{item.attempt_count === 1 ? '' : 's'}). Use Check status once it is confirmed on Tronscan.</p>}
                 {status === 'failed' && <p className="text-xs text-muted-foreground">Failed after {item.attempt_count} attempt{item.attempt_count === 1 ? '' : 's'}. Retry checks the chain for the previous transaction first.</p>}
                 {status === 'sent' && <p className="text-xs text-muted-foreground">Paid{withdrawalStatus === 'sent' ? '' : ' (withdrawal not marked sent)'}</p>}
               </td>

@@ -100,8 +100,10 @@ export type PayoutEngineDeps = {
 
 const STALE_BROADCAST_MS = 120_000
 const STALE_CLAIM_MS = 60_000
-const CONFIRM_POLLS = 3
-const CONFIRM_POLL_MS = 1_200
+// TRON produces a block about every 3s, so a broadcast usually needs more than one look-up
+// before its receipt exists. Poll a little longer so most sends finalize as 'sent' immediately.
+const CONFIRM_POLLS = 4
+const CONFIRM_POLL_MS = 2_000
 
 const nowIso = (deps: PayoutEngineDeps) => new Date(deps.now()).toISOString()
 const shortError = (message: string) => message.replace(/\s+/g, ' ').trim().slice(0, 300)

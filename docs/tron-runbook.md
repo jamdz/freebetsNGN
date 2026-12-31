@@ -48,6 +48,8 @@ GitHub (for the 15-minute cron workflow `.github/workflows/tron-payouts-cron.yml
 
 `vercel.json` also keeps a once-daily Vercel cron hitting the same route, so both cron paths share one bearer secret and one run lock.
 
+**Switching between Nile and mainnet:** set `TRON_NETWORK` to `nile` or `mainnet` in Vercel → Settings → Environment Variables for the **Production** environment, then redeploy Production. Mainnet is refused outside Vercel Production, so leave Preview/Development unset or `nile`. The wallet vault is per-network: a key saved on Nile is stamped `nile` and cannot pay mainnet items, so go to TRX Payouts → Payout wallet from the Production deployment and save a fresh mainnet key (password + TOTP). Payout items keep the network they were requested on and are only payable on a deployment configured for that network.
+
 ---
 
 ## 2. Nile test plan (testnet)
@@ -116,7 +118,7 @@ Defaults are safe: `paused = true`, `mode = manual`, `automation_enabled = false
    `curl -H "Authorization: Bearer <CRON_SECRET>" https://<site>/api/cron/tron-payouts`
    Verify: a `tron_payout_batches` row; new addresses / new accounts / above-threshold requests held in `manual_review`; only eligible requests sent.
 9. **Circuit breaker** — set `low_trx_alert_sun` above the current balance and run the cron again. Expect `paused = true` with `paused_reason = low_balance`, a batch row with `breaker_tripped = true`, and an email to `ADMIN_EMAIL`. Restore the setting and resume with password + TOTP.
-10. **Reconciliation** — during any send, an in-flight `sending` item is reconciled (status check) rather than re-sent: the stored signed transaction is reused verbatim until it is confirmed, or fails and refunds once provably expired.
+10. **Reconciliation** — during any send, an in-flight `sending` item is reconciled (status check) rather than re-sent: the stored signed transaction is reused verbatim until it is confirmed, or fails and refunds once provably expired. An item that is already confirmed on Tronscan can be finalized at any time with **Check status** in the queue (password + TOTP, works while paused): it reads the existing txid from the chain, marks the item and withdrawal `sent` and notifies the user, and never signs or broadcasts a new transaction. The 15-minute cron also reconciles stale `sending` items.
 
 ### 2.5 After the Nile test
 

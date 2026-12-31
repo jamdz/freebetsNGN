@@ -1,14 +1,16 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { writeAudit } from '@/lib/admin-api'
-import { requireTronAdminWrite } from '@/lib/admin-tron'
+import { requireTronAdminWrite, resolveAdminTronNetwork } from '@/lib/admin-tron'
 import { queueNotification } from '@/lib/notifications'
 import { approveTronPayout, blockTronPayoutAddress, rejectTronPayout } from '@/lib/server/tron/queue'
+import { sendTronPayout } from '@/lib/server/tron/payout'
 
 export const runtime = 'nodejs'
+export const maxDuration = 30
 
 const schema = z.object({
-  action: z.enum(['approve', 'reject', 'block_address']),
+  action: z.enum(['approve', 'reject', 'block_address', 'check_status']),
   reason: z.string().max(500).optional(),
   admin_password: z.string().min(1).max(200),
   totp_code: z.string().min(6).max(8),
@@ -24,6 +26,46 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if ('response' in auth) return auth.response
   const { db, email } = auth
   const withdrawalId = (await params).id
+
+  // Re-reads an in-flight broadcast from the chain and finalizes it (sent or failed + refund).
+  // It only reconciles a transaction that already exists: it never signs or broadcasts a new one.
+  if (parsed.data.action === 'check_status') {
+    const { data: rawItem } = await db
+      .from('tron_payout_items')
+      .select('status,txid,network')
+      .eq('withdrawal_id', withdrawalId)
+      .maybeSingle()
+    const item = rawItem as { status: string; txid: string | null; network: string } | null
+    if (!item) return NextResponse.json({ error: 'TRX payout details are missing for this withdrawal.' }, { status: 404 })
+    if (item.status === 'sent') return NextResponse.json({ ok: true, status: 'sent', txid: item.txid, message: 'This payout is already marked sent.' })
+    if (item.status !== 'sending' || !item.txid) {
+      return NextResponse.json({ error: 'Only a payout that is waiting for on-chain confirmation can be checked.' }, { status: 409 })
+    }
+    const resolvedNetwork = resolveAdminTronNetwork()
+    if (!resolvedNetwork.ok) return resolvedNetwork.response
+    if (item.network !== resolvedNetwork.network) {
+      return NextResponse.json({ error: `This payout was requested for ${item.network}, but this deployment pays on ${resolvedNetwork.network}.` }, { status: 409 })
+    }
+
+    const result = await sendTronPayout(withdrawalId, { actor: email, db, manual: true })
+    await writeAudit(db, 'tron_payout_check_status', 'withdrawal', withdrawalId, {
+      ok: result.ok,
+      status: result.ok ? result.status : null,
+      code: result.ok ? null : result.code,
+      txid: result.txid ?? item.txid,
+    })
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error, code: result.code }, { status: result.code === 'node_unavailable' ? 503 : 409 })
+    }
+    return NextResponse.json({
+      ok: true,
+      status: result.status,
+      txid: result.txid ?? item.txid,
+      message: result.status === 'sent'
+        ? 'Confirmed on chain. The payout and withdrawal are marked sent.'
+        : result.message ?? 'Not confirmed yet. Wait a moment and check again.',
+    })
+  }
 
   if (parsed.data.action === 'approve') {
     const result = await approveTronPayout(db, withdrawalId, email)

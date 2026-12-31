@@ -365,6 +365,32 @@ test('no double-send after a crash post-broadcast: the on-chain transaction is f
   assert.equal(itemOf(world).status, 'sent')
 })
 
+test('check status: an in-flight payout confirmed on chain finalizes even while payouts are paused', async () => {
+  const world = makeWorld({
+    items: [makeItem({
+      status: 'sending',
+      txid: 'tx-live',
+      signed_tx: signedTxOf('tx-live', NOW + 60_000),
+      final_trx_sun: FINAL_SUN.toString(),
+      attempt_count: 1,
+      last_attempt_at: iso(NOW - 5_000),
+    })],
+    withdrawals: [makeWithdrawal({ status: 'processing' })],
+  })
+  world.state.paused = true
+  world.state.infos.set('tx-live', successInfo('tx-live'))
+
+  const result = await runItem(world)
+  assert.equal(result.ok, true)
+  assert.equal(result.status, 'sent')
+  assert.equal(result.txid, 'tx-live')
+  assert.equal(itemOf(world).status, 'sent')
+  assert.equal(withdrawalOf(world).status, 'sent')
+  assert.equal(world.state.creates.length, 0, 'checking status never builds a new transaction')
+  assert.equal(world.state.broadcasts.length, 0, 'checking status never broadcasts')
+  assert.equal(world.state.notifications.some((note) => note.event === 'tron_withdrawal_sent'), true)
+})
+
 test('stale unconfirmed broadcast re-broadcasts the SAME signed transaction and never builds a new one', async () => {
   const storedSigned = signedTxOf('tx-old', NOW + 30_000)
   const world = makeWorld({
