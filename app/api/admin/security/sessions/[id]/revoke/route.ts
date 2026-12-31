@@ -14,7 +14,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const email = getAdminEmail((await cookies()).get(ADMIN_COOKIE)?.value)
   if (!email || !(await verifyReauthPassword(email, parsed.data.admin_password))) return NextResponse.json({ error: 'Re-authentication required' }, { status: 403 })
   const { id } = await params
-  const { error } = await serviceClient().from('admin_sessions').update({ revoked_at: new Date().toISOString() }).eq('id', id).is('revoked_at', null)
+  const { error } = await serviceClient().from('admin_sessions').update({ revoked: true }).eq('id', id).eq('revoked', false)
   if (error) return NextResponse.json({ error: 'Unable to revoke session' }, { status: 500 })
   return NextResponse.json({ ok: true })
 }
