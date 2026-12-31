@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   const email = getAdminEmail(cookie)
   if (!email || !(await verifyReauthPassword(email, parsed.data.admin_password))) return NextResponse.json({ error: 'Re-authentication required' }, { status: 403 })
   const currentTokenHash = getAdminTokenHash(cookie)
-  let query = serviceClient().from('admin_sessions').update({ revoked_at: new Date().toISOString() }).is('revoked_at', null)
+  let query = serviceClient().from('admin_sessions').update({ revoked: true }).eq('revoked', false)
   if (currentTokenHash) query = query.neq('token_hash', currentTokenHash)
   const { error } = await query
   if (error) return NextResponse.json({ error: 'Unable to revoke other sessions' }, { status: 500 })

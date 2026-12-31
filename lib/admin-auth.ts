@@ -152,12 +152,13 @@ export async function createAdminSession(email: string, request: Request): Promi
   if (isNonProductionAdminEnv(request)) return createStatelessAdminSession(email, request)
   const token = randomBytes(32).toString('base64url')
   const hash = tokenHash(token)
+  const adminEmail = email.trim().toLowerCase()
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || 'unknown'
   const userAgent = request.headers.get('user-agent')?.slice(0, 512) || null
   const now = new Date().toISOString()
   try {
-    const { error } = await supabase().from('admin_sessions').insert({ token_hash: hash, ip, user_agent: userAgent, created_at: now, last_seen_at: now })
-    if (!error) return { cookie: signSession({ email: email.trim().toLowerCase(), token }), stateless: false }
+    const { error } = await supabase().from('admin_sessions').insert({ admin_email: adminEmail, token_hash: hash, ip, user_agent: userAgent, created_at: now, last_seen_at: now })
+    if (!error) return { cookie: signSession({ email: adminEmail, token }), stateless: false }
     console.error('[admin-auth] admin session persistence failed; using stateless fallback', { code: error.code ?? 'unknown' })
   } catch {
     console.error('[admin-auth] admin session persistence failed; using stateless fallback', { code: 'unknown' })
@@ -168,7 +169,7 @@ export async function createAdminSession(email: string, request: Request): Promi
 export async function revokeAdminSession(value?: string | null) {
   const payload = decode(value)
   if (!payload || payload.mode === 'stateless') return
-  await supabase().from('admin_sessions').update({ revoked_at: new Date().toISOString() }).eq('token_hash', tokenHash(payload.token)).is('revoked_at', null)
+  await supabase().from('admin_sessions').update({ revoked: true }).eq('token_hash', tokenHash(payload.token)).eq('revoked', false)
 }
 
 export async function verifyAdminSession(value?: string | null, request?: Request) {
@@ -190,14 +191,14 @@ export async function verifyAdminSession(value?: string | null, request?: Reques
     if (!admins.some((admin) => admin.is_active && admin.email?.toLowerCase() === payload.email.toLowerCase())) return false
   } else if (payload.email !== process.env.ADMIN_EMAIL?.trim().toLowerCase()) return false
   if (payload.mode === 'stateless') return Date.now() < (payload.expiresAt ?? 0)
-  const { data: session, error } = await db.from('admin_sessions').select('id,last_seen_at,revoked_at').eq('token_hash', hash).maybeSingle()
-  if (error || !session || session.revoked_at) return false
+  const { data: session, error } = await db.from('admin_sessions').select('id,last_seen_at,revoked').eq('token_hash', hash).maybeSingle()
+  if (error || !session || session.revoked) return false
   const lastSeen = Date.parse(session.last_seen_at)
   if (!Number.isFinite(lastSeen) || Date.now() - lastSeen > SESSION_TTL) {
-    await db.from('admin_sessions').update({ revoked_at: new Date().toISOString() }).eq('id', session.id)
+    await db.from('admin_sessions').update({ revoked: true }).eq('id', session.id)
     return false
   }
-  const { error: updateError } = await db.from('admin_sessions').update({ last_seen_at: new Date().toISOString() }).eq('id', session.id).is('revoked_at', null)
+  const { error: updateError } = await db.from('admin_sessions').update({ last_seen_at: new Date().toISOString() }).eq('id', session.id).eq('revoked', false)
   return !updateError
 }
 
