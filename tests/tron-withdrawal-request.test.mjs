@@ -149,23 +149,23 @@ test('requires Idempotency-Key, whole-naira amount, address and the native-TRX c
 })
 
 test('quotes with integer maths, stores the rate used and flags/emails a new address', async () => {
-  // 0.30 USD/TRX × ₦1,500/USD = ₦5,000/TRX base, +1.50% markup = ₦5,075/TRX
+  // 0.30 USD/TRX × ₦1,500/USD = ₦450/TRX base, +1.50% markup = ₦456.75/TRX
   const { db, notifications, request } = harness({ settings: { markup_pct: '1.50' } })
-  assert.equal(amount.formatTrx(amount.quoteSunForNaira(2000n, 5_075_000_000n)), '0.394088', 'floor, never rounds up')
+  assert.equal(amount.formatTrx(amount.quoteSunForNaira(2000n, 456_750_000n)), '4.378762', 'floor, never rounds up')
 
   const result = await request(tronInput())
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.equal(result.status, 201)
   assert.equal(result.body.method, 'tron')
-  assert.equal(result.body.tron.estimate_trx_sun, '394088')
-  assert.equal(result.body.tron.ngn_per_trx_micro, 5_075_000_000)
+  assert.equal(result.body.tron.estimate_trx_sun, '4378762')
+  assert.equal(result.body.tron.ngn_per_trx_micro, 456_750_000)
   assert.equal(result.body.tron.is_new_address, true)
   assert.equal(result.body.tron.review_required, true)
 
   const item = db.rows('tron_payout_items').find((row) => row.withdrawal_id === result.body.id)
   assert.equal(item.status, 'awaiting_approval')
-  assert.equal(item.estimate_trx_sun, '394088')
-  assert.equal(item.quote_ngn_per_trx_micro, 5_075_000_000)
+  assert.equal(item.estimate_trx_sun, '4378762')
+  assert.equal(item.quote_ngn_per_trx_micro, 456_750_000)
   assert.equal(item.quote_usd_per_trx_micro, 304_500)
   assert.equal(item.quote_rate_source, 'manual')
   assert.equal(item.quote_rate_at, '2026-12-30T00:00:00.000Z')
@@ -217,7 +217,7 @@ test('Idempotency-Key replay returns the same withdrawal and repeats no side eff
   assert.equal(second.body.id, first.body.id)
   assert.equal(second.body.idempotent, true)
   assert.equal(second.body.tron.estimate_trx_sun, first.body.tron.estimate_trx_sun)
-  assert.equal(second.body.tron.estimate_trx_sun, '400000')
+  assert.equal(second.body.tron.estimate_trx_sun, '4444444')
 
   assert.equal(createRpcCalls(db).length, 2, 'the RPC is called again and itself resolves the idempotent replay')
   assert.equal(db.rows('withdrawals').length, 1)

@@ -40,10 +40,12 @@ function fakeRateDb(row) {
   return { from: (table) => { calls.push(['from', table]); return chain }, calls }
 }
 
-test('NGN per TRX is derived from TRX/USD and NGN/USD without float math', () => {
-  // 0.30 USD per TRX and 1,500 NGN per USD → 5,000 NGN per TRX (micro units)
-  assert.equal(rate.deriveNgnPerTrxMicro(1_500_000_000n, 300_000n), 5_000_000_000n)
-  assert.equal(rate.deriveNgnPerTrxMicro(1_600_000_000n, 320_000n), 5_000_000_000n)
+test('NGN per TRX multiplies TRX/USD by NGN/USD without float math', () => {
+  // 0.30 USD per TRX and 1,500 NGN per USD → 450 NGN per TRX (micro units)
+  assert.equal(rate.deriveNgnPerTrxMicro(1_500_000_000n, 300_000n), 450_000_000n)
+  assert.equal(rate.deriveNgnPerTrxMicro(1_600_000_000n, 320_000n), 512_000_000n)
+  // Matches a live CoinGecko quote: $0.286185 per TRX at ₦1,390.88/USD → ₦398.05 per TRX
+  assert.equal(rate.deriveNgnPerTrxMicro(1_390_883_519n, 286_185n), 398_049_999n)
   assert.throws(() => rate.deriveNgnPerTrxMicro(0n, 300_000n))
   assert.throws(() => rate.deriveNgnPerTrxMicro(1_500_000_000n, 0n))
 })
@@ -57,8 +59,8 @@ test('manual rate mode applies the markup in integer maths', async () => {
   }), { now: NOW })
   assert.equal('rate' in resolved, true)
   assert.equal(resolved.rate.source, 'manual')
-  assert.equal(resolved.rate.baseNgnPerTrxMicro, 5_000_000_000n)
-  assert.equal(resolved.rate.ngnPerTrxMicro, 5_075_000_000n)
+  assert.equal(resolved.rate.baseNgnPerTrxMicro, 450_000_000n)
+  assert.equal(resolved.rate.ngnPerTrxMicro, 456_750_000n)
   assert.equal(resolved.rate.baseUsdPerTrxMicro, 300_000n)
   assert.equal(resolved.rate.usdPerTrxMicro, 304_500n)
   assert.equal(resolved.rate.markupPct, 1.5)
@@ -77,8 +79,13 @@ test('API rate mode uses a fresh fx_rate_log row and refuses stale rates', async
   const fromFresh = await rate.resolveTronRate(fakeRateDb(fresh), settings({ rate_mode: 'api' }), { allowFetch: false, now: NOW })
   assert.equal('rate' in fromFresh, true)
   assert.equal(fromFresh.rate.source, 'api')
-  assert.equal(fromFresh.rate.ngnPerTrxMicro, 5_000_000_000n)
+  assert.equal(fromFresh.rate.ngnPerTrxMicro, 450_000_000n)
   assert.equal(fromFresh.rate.ageMinutes, 5)
+
+  const live = { trx_usd_micro: 286_185, ngn_per_usd_micro: 1_390_883_519, fetched_at: new Date(NOW - 60_000).toISOString() }
+  const fromLive = await rate.resolveTronRate(fakeRateDb(live), settings({ rate_mode: 'api' }), { allowFetch: false, now: NOW })
+  assert.equal('rate' in fromLive, true)
+  assert.equal(fromLive.rate.ngnPerTrxMicro, 398_049_999n, '₦398.05 per TRX, not ₦4,860')
 
   const stale = { trx_usd_micro: 300_000, ngn_per_usd_micro: 1_500_000_000, fetched_at: new Date(NOW - 16 * 60_000).toISOString() }
   const fromStale = await rate.resolveTronRate(fakeRateDb(stale), settings({ rate_mode: 'api', rate_max_age_minutes: 15 }), { allowFetch: false, now: NOW })

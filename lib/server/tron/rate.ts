@@ -30,10 +30,13 @@ export function markupBpsFromPct(markupPct: unknown): number | null {
   return bps >= 0 && bps <= 5000 ? bps : null
 }
 
-/** NGN per TRX in micro-naira from TRX/USD and NGN/USD (both micro). Floors. */
+/**
+ * NGN per TRX in micro-naira from NGN per USD and USD per TRX (both micro).
+ * NGN/TRX = (NGN/USD) × (USD/TRX). Floors.
+ */
 export function deriveNgnPerTrxMicro(ngnPerUsdMicro: bigint, trxUsdMicro: bigint): bigint {
   if (ngnPerUsdMicro <= 0n || trxUsdMicro <= 0n) throw new Error('Invalid FX quote')
-  return (ngnPerUsdMicro * MICRO_PER_UNIT) / trxUsdMicro
+  return (ngnPerUsdMicro * trxUsdMicro) / MICRO_PER_UNIT
 }
 
 export function rateAgeMinutes(at: string, now = Date.now()): number {
