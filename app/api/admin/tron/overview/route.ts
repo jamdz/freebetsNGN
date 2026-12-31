@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { requireAdminApi } from '@/lib/admin-api'
+import { requireTronAdminRead } from '@/lib/admin-tron'
 import { canUseTronNetwork, getTronNetwork, isTronProduction, type TronNetwork } from '@/lib/server/tron/config'
 import { DEFAULT_EXPLORER_BASE, loadTronSettings } from '@/lib/server/tron/settings'
 import { resolveTronRate } from '@/lib/server/tron/rate'
@@ -20,9 +20,9 @@ function toSunStringOrNull(value: unknown): string | null {
 }
 
 export async function GET() {
-  const auth = await requireAdminApi()
+  const auth = await requireTronAdminRead()
   if ('response' in auth) return auth.response
-  const db = auth.supabase
+  const db = auth.db
 
   let network: TronNetwork = 'nile'
   let networkConfigError = false

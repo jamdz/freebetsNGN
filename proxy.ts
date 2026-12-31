@@ -10,6 +10,7 @@ function rateLimitPolicy(pathname: string, method: string): RateLimitPolicy | nu
   if (pathname.startsWith('/api/admin/tron/')) return method === 'GET'
     ? { scope: 'admin-tron-read', limit: 60, windowSeconds: 60 }
     : { scope: 'admin-tron-write', limit: 10, windowSeconds: 60 }
+  if (pathname === '/api/cron/tron-payouts') return { scope: 'cron-tron-payouts', limit: 20, windowSeconds: 60 }
   if (pathname === '/api/admin/login') return { scope: 'admin-login', limit: 5, windowSeconds: 900 }
   if (pathname === '/api/predictions') return { scope: 'predictions', limit: 30, windowSeconds: 60 }
   if (pathname === '/api/withdrawals') return method === 'POST'

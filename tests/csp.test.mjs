@@ -42,3 +42,26 @@ test('all other directives are identical between strict and ad-page CSP', () => 
     if (!relaxed.has(name)) assert.equal(strict.get(name), value, `${name} differs`)
   }
 })
+
+test('admin CSP allows no analytics, ad or custom script hosts to load scripts or be contacted', () => {
+  const admin = parseCsp(buildCsp('admin'))
+  const script = tokens(admin.get('script-src'))
+  const connect = tokens(admin.get('connect-src'))
+
+  for (const host of ['https://www.googletagmanager.com', 'https://www.google-analytics.com', 'https://quge5.com', 'https://*.adsterra.com', 'https://czernik.org']) {
+    assert.equal(script.includes(host), false, `${host} must not be a script source`)
+  }
+  for (const host of ['https://www.googletagmanager.com', 'https://www.google-analytics.com', 'https://6opo.com', 'https://*.adsterra.com']) {
+    assert.equal(connect.includes(host), false, `${host} must not be a connect source`)
+  }
+  assert.equal(script.includes("'self'"), true)
+  assert.equal(connect.includes("'self'"), true)
+  assert.equal(admin.get('script-src').includes('https:'), false)
+  assert.equal(admin.get('script-src').includes('quge5'), false)
+  assert.equal(admin.get('connect-src').includes('https:'), false)
+  assert.deepEqual(script, tokens(strict.get('script-src')).filter((token) => token === "'self'" || token === "'unsafe-inline'" || token === "'unsafe-eval'"))
+  assert.equal(admin.get('object-src'), "'none'")
+  assert.equal(admin.get('img-src'), strict.get('img-src'))
+  assert.equal(admin.get('frame-src'), strict.get('frame-src'))
+  assert.equal(admin.get('frame-ancestors'), "'self'")
+})
