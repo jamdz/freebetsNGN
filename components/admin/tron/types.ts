@@ -67,8 +67,30 @@ export type SerializedSettings = {
   markup_pct: number
   rate_max_age_minutes: number
   explorer_base: string | null
+  paused_reason: string | null
+  paused_at: string | null
+  paused_by: string | null
   updated_by: string | null
   updated_at: string
+}
+
+export type TronBatch = {
+  id: string
+  network: string
+  trigger: string
+  actor: string | null
+  started_at: string
+  finished_at: string | null
+  items: number
+  sent: number
+  processing: number
+  failed: number
+  held_for_review: number
+  total_trx_sun: string
+  remaining_balance_sun: string | null
+  breaker_tripped: boolean
+  breaker_reason: string | null
+  note: string | null
 }
 
 export type SettingsResponse = {
@@ -129,4 +151,5 @@ export type Overview = {
   blocked: Array<{ address: string; reason: string | null; created_at: string }>
   items: TronItem[]
   counts: Record<string, number>
+  batches: TronBatch[]
 }

@@ -44,6 +44,9 @@ export type SerializedSettings = {
   markup_pct: number
   rate_max_age_minutes: number
   explorer_base: string | null
+  paused_reason: string | null
+  paused_at: string | null
+  paused_by: string | null
   updated_by: string | null
   updated_at: string
 }
@@ -67,6 +70,9 @@ export function serializeSettings(settings: TronPayoutSettings): SerializedSetti
     markup_pct: toNumberOrNull(settings.markup_pct) ?? 0,
     rate_max_age_minutes: Number(settings.rate_max_age_minutes),
     explorer_base: settings.explorer_base ?? null,
+    paused_reason: settings.paused_reason ?? null,
+    paused_at: settings.paused_at ?? null,
+    paused_by: settings.paused_by ?? null,
     updated_by: settings.updated_by ?? null,
     updated_at: settings.updated_at,
   }

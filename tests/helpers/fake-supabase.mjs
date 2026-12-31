@@ -36,8 +36,9 @@ class FakeQuery {
   }
   eq(column, value) { this.filters.push((row) => row[column] === value); return this }
   in(column, values) { this.filters.push((row) => values.includes(row[column])); return this }
+  is(column, value) { this.filters.push((row) => (value === null ? row[column] === null || row[column] === undefined : row[column] === value)); return this }
   gte(column, value) { this.filters.push((row) => String(row[column]) >= String(value)); return this }
-  lt(column, value) { this.filters.push((row) => String(row[column]) < String(value)); return this }
+  lt(column, value) { this.filters.push((row) => row[column] !== null && row[column] !== undefined && String(row[column]) < String(value)); return this }
   order() { return this }
   limit(count) { this.limitN = count; return this }
   update(patch) { this.mode = 'update'; this.patch = patch; return this }

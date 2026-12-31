@@ -34,12 +34,13 @@ export async function GET() {
     networkConfigError = true
   }
 
-  const [settings, rulesResult, walletResult, blockedResult, itemsResult] = await Promise.all([
+  const [settings, rulesResult, walletResult, blockedResult, itemsResult, batchesResult] = await Promise.all([
     loadTronSettings(db),
     db.from('app_config').select('withdrawal_rules').eq('id', true).maybeSingle(),
     getPublicWallet(db).catch(() => null),
     db.from('tron_blocked_addresses').select('address,reason,created_at').order('created_at', { ascending: false }).limit(100),
     db.from('tron_payout_items').select('*').order('created_at', { ascending: false }).limit(250),
+    db.from('tron_payout_batches').select('id,network,trigger,actor,started_at,finished_at,items,sent,processing,failed,held_for_review,total_trx_sun,remaining_balance_sun,breaker_tripped,breaker_reason,note').order('started_at', { ascending: false }).limit(20),
   ])
 
   const rules = (rulesResult.data?.withdrawal_rules ?? {}) as Record<string, unknown>
@@ -127,5 +128,23 @@ export async function GET() {
     blocked: (blockedResult.data ?? []).map((row) => ({ address: row.address as string, reason: (row.reason as string | null) ?? null, created_at: row.created_at as string })),
     items,
     counts,
+    batches: ((batchesResult.error ? [] : batchesResult.data) ?? []).map((row) => ({
+      id: row.id as string,
+      network: row.network as string,
+      trigger: row.trigger as string,
+      actor: (row.actor as string | null) ?? null,
+      started_at: row.started_at as string,
+      finished_at: (row.finished_at as string | null) ?? null,
+      items: Number(row.items ?? 0),
+      sent: Number(row.sent ?? 0),
+      processing: Number(row.processing ?? 0),
+      failed: Number(row.failed ?? 0),
+      held_for_review: Number(row.held_for_review ?? 0),
+      total_trx_sun: String(row.total_trx_sun ?? '0'),
+      remaining_balance_sun: row.remaining_balance_sun === null || row.remaining_balance_sun === undefined ? null : String(row.remaining_balance_sun),
+      breaker_tripped: Boolean(row.breaker_tripped),
+      breaker_reason: (row.breaker_reason as string | null) ?? null,
+      note: (row.note as string | null) ?? null,
+    })),
   })
 }
