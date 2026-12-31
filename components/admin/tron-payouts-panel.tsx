@@ -4,6 +4,7 @@ import { useState } from 'react'
 import useSWR from 'swr'
 import { Button } from '@/components/ui/button'
 import { BalanceCard } from './tron/balance-card'
+import { BatchLogCard } from './tron/batch-log-card'
 import { BlocklistCard } from './tron/blocklist-card'
 import { KillSwitchCard } from './tron/kill-switch-card'
 import { LimitsCard } from './tron/limits-card'
@@ -91,7 +92,7 @@ export function TronPayoutsPanel({ audit }: { audit: (action: string, target: st
       <div className="grid gap-4 lg:grid-cols-2">
         <BalanceCard wallet={walletData} balance={balance.data ?? null} error={(balance.error as Error | undefined)?.message ?? null} onRefresh={() => void balance.mutate()} />
         <WalletCard data={walletData} balance={balance.data ?? null} ask={setPending} onRefresh={refreshAll} notify={notify} audit={audit} />
-        <ModeCard data={settingsData} ask={setPending} onRefresh={refreshAll} notify={notify} audit={audit} />
+        <ModeCard data={settingsData} balance={balance.data ?? null} ask={setPending} onRefresh={refreshAll} notify={notify} audit={audit} />
         <KillSwitchCard data={settingsData} ask={setPending} onRefresh={refreshAll} notify={notify} audit={audit} />
         <RateCard
           key={`${current?.updated_at}-${current?.rate_mode}-${current?.manual_trx_usd_micro}-${current?.manual_ngn_per_usd_micro}-${current?.markup_pct}-${current?.rate_max_age_minutes}-${current?.explorer_base}`}
@@ -109,6 +110,7 @@ export function TronPayoutsPanel({ audit }: { audit: (action: string, target: st
 
     {data ? <>
       <PayoutQueue data={data} paused={paused} onChanged={async (message) => { notify(message); await refreshAll() }} />
+      <BatchLogCard data={data} />
       <BlocklistCard data={data} onChanged={async (message) => { notify(message); await refreshAll() }} />
     </> : !overview.error && <div className="h-48 animate-pulse rounded-xl bg-muted" />}
 

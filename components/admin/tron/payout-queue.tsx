@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { formatNaira } from '@/lib/format'
 import { formatMicro, formatTrx, shortenTronAddress } from '@/lib/tron/amount'
 import { MAX_BULK_APPROVE } from '@/lib/tron/constants'
+import { isAging } from '@/lib/tron/payout-automation'
 import { formatDate, sendAdminJson } from './api'
 import { TronCard, TronAlert } from './card'
 import { SensitiveActionDialog, type SensitiveAction } from './sensitive-action-dialog'
@@ -34,11 +35,17 @@ const statusLabels: Record<string, string> = {
 const reviewLabels: Record<string, string> = {
   new_address: 'New wallet address for this user',
   above_review_threshold: 'Above the manual review threshold',
+  auto_threshold_unset: 'No automatic review threshold is configured',
+  new_account: 'Account is new',
+  account_flagged: 'Account is not active',
+  caps_exceeded: 'Daily TRX payout caps reached',
   rate_deviation: 'Rate moved beyond the allowed deviation',
   rate_unavailable: 'TRX rate was unavailable at send time',
   amount_out_of_range: 'TRX amount is outside the allowed range',
   address_blocked: 'Wallet address is on the TRX blocklist',
 }
+
+const closedStatuses = new Set(['sent', 'cancelled'])
 
 function formatAge(createdAt: string, ageSeconds?: number) {
   const seconds = typeof ageSeconds === 'number'
@@ -295,6 +302,7 @@ export function PayoutQueue({ data, paused, onChanged }: Props) {
             const rateMicro = item.final_ngn_per_trx_micro ?? item.quote_ngn_per_trx_micro
             const alreadyBlocked = blockedAddresses.has(item.address)
             const selectable = canSelect(item)
+            const aging = !closedStatuses.has(status) && isAging(item.created_at)
             return <tr key={item.id} className="border-b border-border align-top last:border-b-0">
               <td className="p-3">
                 <input
@@ -309,6 +317,10 @@ export function PayoutQueue({ data, paused, onChanged }: Props) {
                 <span className="block font-semibold text-foreground">{formatAge(item.created_at, item.age_seconds)}</span>
                 <span className="block whitespace-nowrap">{formatDate(item.created_at)}</span>
                 <span className="block">{item.reference ?? '—'}</span>
+                {aging && <Badge
+                  className="mt-1 border-destructive/40 bg-destructive/10 text-[10px] uppercase text-destructive"
+                  title="Open for more than 20 hours"
+                >Aging</Badge>}
               </td>
               <td className="p-3">
                 <span className="block">{item.user?.nickname ?? item.user?.email ?? '—'}</span>

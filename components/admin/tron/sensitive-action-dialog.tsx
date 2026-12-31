@@ -9,6 +9,8 @@ export type SensitiveAction = {
   description: string
   confirmLabel: string
   danger?: boolean
+  /** Extra facts shown before confirming, e.g. limits and balance for automatic payouts. */
+  details?: string[]
   phrase?: { expected: string; label: string }
   reason?: { label: string; placeholder?: string; required?: boolean; minLength?: number }
   run: (credentials: { password: string; totp: string; reason: string }) => Promise<void>
@@ -87,6 +89,10 @@ export function SensitiveActionDialog({ action, onClose, onDone }: Props) {
           <DialogTitle>{action?.title ?? ''}</DialogTitle>
           <DialogDescription>{action?.description ?? ''}</DialogDescription>
         </DialogHeader>
+
+        {action?.details && action.details.length > 0 && <ul className="list-disc space-y-1 rounded-lg border border-border bg-muted/40 py-3 pl-7 pr-3 text-sm leading-relaxed text-foreground">
+          {action.details.map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
+        </ul>}
 
         {action?.phrase && <div className="flex flex-col gap-2">
           <label htmlFor="tron-confirm-phrase" className="text-sm font-medium">{action.phrase.label}</label>

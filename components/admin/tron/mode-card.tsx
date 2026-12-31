@@ -1,13 +1,16 @@
 'use client'
 
 import { Button } from '@/components/ui/button'
+import { formatNaira } from '@/lib/format'
+import { formatTrx } from '@/lib/tron/amount'
 import { sendAdminJson } from './api'
 import { TronAlert, TronCard, TronPill } from './card'
 import type { SensitiveAction } from './sensitive-action-dialog'
-import type { SettingsResponse } from './types'
+import type { BalanceResponse, SettingsResponse } from './types'
 
 type Props = {
   data: SettingsResponse
+  balance?: BalanceResponse | null
   ask: (action: SensitiveAction) => void
   onRefresh: () => Promise<void>
   notify: (message: string) => void
@@ -30,16 +33,29 @@ function ModeOption({ active, title, body, onClick }: { active: boolean; title: 
   </button>
 }
 
-export function ModeCard({ data, ask, onRefresh, notify, audit }: Props) {
+export function ModeCard({ data, balance, ask, onRefresh, notify, audit }: Props) {
   const settings = data.settings
   if (!settings) return null
   const automatic = settings.mode === 'automatic'
 
+  const limitSummary = [
+    `Per withdrawal: ${settings.max_per_withdrawal_ngn !== null ? formatNaira(settings.max_per_withdrawal_ngn) : 'no limit'}`,
+    `Per user daily: ${settings.per_user_daily_ngn !== null ? formatNaira(settings.per_user_daily_ngn) : 'no limit'}`,
+    `Global daily: ${settings.global_daily_ngn !== null ? formatNaira(settings.global_daily_ngn) : 'no limit'}`,
+    `Auto-send up to: ${settings.review_threshold_ngn !== null ? formatNaira(settings.review_threshold_ngn) : 'not set (nothing is sent automatically)'}`,
+    `Batch size: up to ${settings.batch_max_items} payout${settings.batch_max_items === 1 ? '' : 's'} per run`,
+    `Low balance alert: ${formatTrx(settings.low_trx_alert_sun)} TRX`,
+  ]
+  const balanceLine = balance?.balance_trx
+    ? `Wallet balance: ${balance.balance_trx} TRX${balance.value_ngn_micro ? ` (about ${formatNaira(Math.round(Number(balance.value_ngn_micro) / 1_000_000))})` : ''}`
+    : 'Wallet balance: unavailable right now'
+
   const toAutomatic = () => ask({
     title: 'Switch TRX payouts to automatic',
-    description: 'In automatic mode the cron job sends approved TRX payouts up to the batch size whenever the kill switch is off. You must type AUTOMATE and confirm with your password and authenticator code.',
+    description: 'In automatic mode each cron run sends requested payouts that pass the auto rules (up to the batch size and the auto-send threshold, never new addresses or flagged accounts) while the kill switch is off. The circuit breaker pauses payouts after 3 consecutive failures, low balance, a stale rate, a request spike or a chain error. You must type AUTOMATE and confirm with your password and authenticator code.',
     confirmLabel: 'Enable automatic mode',
     danger: true,
+    details: [balanceLine, ...limitSummary],
     phrase: { expected: 'AUTOMATE', label: 'Type AUTOMATE to confirm' },
     run: async ({ password, totp }) => {
       await sendAdminJson('/api/admin/tron/settings', 'PUT', {
@@ -54,21 +70,17 @@ export function ModeCard({ data, ask, onRefresh, notify, audit }: Props) {
     },
   })
 
-  const toManual = () => ask({
-    title: 'Switch TRX payouts to manual',
-    description: 'Automatic sending stops immediately. Admins approve and send every payout by hand.',
-    confirmLabel: 'Switch to manual',
-    run: async ({ password, totp }) => {
-      await sendAdminJson('/api/admin/tron/settings', 'PUT', {
-        admin_password: password,
-        totp_code: totp,
-        settings: { mode: 'manual', automation_enabled: false },
-      })
+  // Switching to Manual is instant: no password or TOTP, so automation can always be stopped.
+  const toManual = async () => {
+    try {
+      await sendAdminJson('/api/admin/tron/automation', 'POST', {})
       audit('update_tron_settings', 'mode:manual')
       notify('TRX payouts are back in manual mode.')
       await onRefresh()
-    },
-  })
+    } catch (cause) {
+      notify(cause instanceof Error ? cause.message : 'Unable to switch to manual mode.')
+    }
+  }
 
   const toggleAutomation = () => ask({
     title: settings.automation_enabled ? 'Pause automatic sending' : 'Resume automatic sending',
@@ -111,8 +123,8 @@ export function ModeCard({ data, ask, onRefresh, notify, audit }: Props) {
     action={<TronPill tone={automatic ? 'primary' : 'muted'}>{automatic ? 'Automatic' : 'Manual'}</TronPill>}
   >
     <div className="grid gap-2 sm:grid-cols-2">
-      <ModeOption active={!automatic} title="Manual" body="Admins approve and send each payout by hand." onClick={automatic ? toManual : undefined} />
-      <ModeOption active={automatic} title="Automatic" body="Cron sends approved payouts up to the batch size while the kill switch is off." onClick={!automatic ? toAutomatic : undefined} />
+      <ModeOption active={!automatic} title="Manual" body="Admins approve and send each payout by hand." onClick={automatic ? () => void toManual() : undefined} />
+      <ModeOption active={automatic} title="Automatic" body="Cron sends requested payouts that pass the auto rules while the kill switch is off." onClick={!automatic ? toAutomatic : undefined} />
     </div>
 
     {automatic && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 p-3">

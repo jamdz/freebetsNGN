@@ -26,6 +26,9 @@ export type TronPayoutSettings = {
   markup_pct: number | string
   rate_max_age_minutes: number
   explorer_base: string | null
+  paused_reason: string | null
+  paused_at: string | null
+  paused_by: string | null
   updated_by: string | null
   updated_at: string
 }
@@ -49,6 +52,9 @@ export const TRON_SETTINGS_DEFAULTS: Omit<TronPayoutSettings, 'updated_at'> = {
   markup_pct: 0,
   rate_max_age_minutes: 15,
   explorer_base: null,
+  paused_reason: null,
+  paused_at: null,
+  paused_by: null,
   updated_by: null,
 }
 

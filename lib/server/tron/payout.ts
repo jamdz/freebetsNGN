@@ -1,13 +1,14 @@
 import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { queueNotification } from '@/lib/notifications'
+import { sendEmail } from '@/lib/providers/email'
 import { canUseTronNetwork, getTronNetwork } from './config'
 import { broadcastTronTransaction, createTrxTransferTransaction, getTronTransactionInfo } from './rpc'
 import { getBalanceSun } from './client'
 import { estimateTrxTransferCost } from './fees'
 import { getPublicWallet, signTronTransactionWithWallet } from './wallet'
 import { loadTronSettings } from './settings'
-import { resolveTronRate } from './rate'
+import { refreshTronRate, resolveTronRate } from './rate'
 import {
   processTronBatch as runTronBatch,
   processTronPayoutItem,
@@ -17,6 +18,11 @@ import {
   type TronBatchResult,
   type TronSendResult,
 } from './payout-engine'
+import {
+  runTronAutomaticBatch as runAutomationBatch,
+  type AutomationDeps,
+  type AutomationRunResult,
+} from './automation'
 
 type Db = ReturnType<typeof createAdminClient>
 
@@ -46,6 +52,59 @@ function createDeps(db: Db): PayoutEngineDeps {
     getTxInfo: (network, txid) => getTronTransactionInfo(network, txid),
     notify: (event, userId, payload) => queueNotification(event as Parameters<typeof queueNotification>[0], userId, payload),
   }
+}
+
+function escapeEmailHtml(value: string) {
+  return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!))
+}
+
+/** Emails ADMIN_EMAIL. A missing address or SMTP failure is logged and never stops the run. */
+async function emailAdmin(input: { subject: string; text: string }) {
+  const to = process.env.ADMIN_EMAIL?.trim()
+  if (!to) {
+    console.error('[tron-payout] ADMIN_EMAIL is not set; breaker email skipped')
+    return
+  }
+  const html = `<pre style="white-space:pre-wrap;font-family:inherit">${escapeEmailHtml(input.text)}</pre>`
+  await sendEmail({ to, subject: input.subject, html, text: input.text })
+}
+
+/**
+ * Real network/vault wiring plus the automatic-lane extras: the rate refresh at the start of
+ * a run and the admin email the circuit breaker sends when it pauses payouts.
+ */
+function createAutomationDeps(db: Db): AutomationDeps {
+  return {
+    ...createDeps(db),
+    refreshRate: async (settings) => {
+      if (settings.rate_mode !== 'api') return resolveTronRate(db, settings, { allowFetch: false })
+      const refreshed = await refreshTronRate(db, settings)
+      if ('rate' in refreshed) return refreshed
+      // A failed refresh may only fall back to the stored rate while it is still fresh.
+      return resolveTronRate(db, settings, { allowFetch: false })
+    },
+    emailAdmin,
+  }
+}
+
+/** Automatic batch run used by the cron job: rate refresh, auto-rules, breaker and batch log. */
+export async function runTronAutomaticBatch(options: { actor: string; trigger?: 'cron' | 'admin'; db?: Db }): Promise<AutomationRunResult> {
+  const db = options.db ?? createAdminClient()
+  return await runAutomationBatch({
+    db,
+    deps: createAutomationDeps(db),
+    actor: options.actor,
+    trigger: options.trigger ?? 'cron',
+  })
+}
+
+/** Body of the cron run: automatic batch plus the notification outbox drain. */
+export async function runTronPayoutCron(): Promise<Record<string, unknown>> {
+  const db = createAdminClient()
+  const settings = await loadTronSettings(db)
+  if (!settings) return { message: 'TRX payouts are not configured', batch: null }
+  const batch = await runTronAutomaticBatch({ actor: 'cron', trigger: 'cron', db })
+  return { batch }
 }
 
 /**

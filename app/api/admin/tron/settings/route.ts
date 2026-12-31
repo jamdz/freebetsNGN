@@ -80,6 +80,16 @@ export async function PUT(request: Request) {
   if (Object.keys(changed).length === 0 && parsed.data.tron_enabled === undefined) {
     return Response.json({ error: 'Nothing to change.' }, { status: 400 })
   }
+  // Resuming clears the pause reason set by the kill switch or the circuit breaker.
+  if (patch.paused === true) {
+    changed.paused_reason = 'manual'
+    changed.paused_at = new Date().toISOString()
+    changed.paused_by = auth.email
+  } else if (patch.paused === false) {
+    changed.paused_reason = null
+    changed.paused_at = null
+    changed.paused_by = null
+  }
 
   const nextMode = patch.mode ?? current.mode
   if (nextMode === 'automatic' && current.mode !== 'automatic' && parsed.data.confirm_automate !== 'AUTOMATE') {
