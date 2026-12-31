@@ -25,7 +25,7 @@ const statusLabels: Record<string, string> = {
   awaiting_approval: 'Awaiting approval',
   manual_review: 'Manual review',
   approved: 'Approved',
-  sending: 'Sending',
+  sending: 'Broadcasting',
   sent: 'Sent',
   failed: 'Failed',
   cancelled: 'Rejected',
@@ -37,6 +37,7 @@ const reviewLabels: Record<string, string> = {
   rate_deviation: 'Rate moved beyond the allowed deviation',
   rate_unavailable: 'TRX rate was unavailable at send time',
   amount_out_of_range: 'TRX amount is outside the allowed range',
+  address_blocked: 'Wallet address is on the TRX blocklist',
 }
 
 function formatAge(createdAt: string, ageSeconds?: number) {
@@ -93,14 +94,24 @@ export function PayoutQueue({ data, paused, onChanged }: Props) {
       !['sent', 'rejected'].includes(withdrawalStatus)
   }
 
-  const selectableIds = items.filter(canApprove).map((item) => item.withdrawal_id)
+  const sendMax = Math.min(100, Math.max(1, data.settings?.batch_max_items ?? 5))
+  const canSend = (item: TronItem) =>
+    item.status === 'approved' && item.withdrawal_status === 'approved' && item.payable_here
+  const canRetry = (item: TronItem) =>
+    item.status === 'failed' && item.payable_here && ['failed', 'approved', 'processing'].includes(item.withdrawal_status ?? '')
+  const canSelect = (item: TronItem) => canApprove(item) || canSend(item)
+
+  const selectableIds = items.filter(canSelect).map((item) => item.withdrawal_id)
   const selectedIds = [...selected].filter((id) => selectableIds.includes(id))
+  const selectedApproveIds = items.filter((item) => canApprove(item) && selected.has(item.withdrawal_id)).map((item) => item.withdrawal_id)
+  const selectedSendCount = items.filter((item) => canSend(item) && selected.has(item.withdrawal_id)).length
+  const selectedLimit = Math.max(MAX_BULK_APPROVE, sendMax)
 
   const toggle = (id: string) => {
     setSelected((current) => {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
-      else if (next.size < MAX_BULK_APPROVE) next.add(id)
+      else if (next.size < selectedLimit) next.add(id)
       return next
     })
   }
@@ -108,7 +119,7 @@ export function PayoutQueue({ data, paused, onChanged }: Props) {
   const toggleAll = () => {
     setSelected((current) => {
       if (selectedIds.length > 0 && selectedIds.every((id) => current.has(id))) return new Set()
-      return new Set(selectableIds.slice(0, MAX_BULK_APPROVE))
+      return new Set(selectableIds.slice(0, selectedLimit))
     })
   }
 
@@ -163,12 +174,12 @@ export function PayoutQueue({ data, paused, onChanged }: Props) {
   })
 
   const bulkApprove = () => setPending({
-    title: `Approve ${selectedIds.length} TRX payout${selectedIds.length === 1 ? '' : 's'}`,
-    description: `Approve ${selectedIds.length} selected payout${selectedIds.length === 1 ? '' : 's'} in one go (maximum ${MAX_BULK_APPROVE}). Each payout is checked individually; any that are no longer awaiting approval are skipped.`,
+    title: `Approve ${selectedApproveIds.length} TRX payout${selectedApproveIds.length === 1 ? '' : 's'}`,
+    description: `Approve ${selectedApproveIds.length} selected payout${selectedApproveIds.length === 1 ? '' : 's'} in one go (maximum ${MAX_BULK_APPROVE}). Each payout is checked individually; any that are no longer awaiting approval are skipped.`,
     confirmLabel: 'Approve selected',
     run: async ({ password, totp }) => {
       const result = await sendAdminJson<{ approved: unknown[]; failed: Array<{ withdrawalId: string; error: string }> }>('/api/admin/tron/payouts/bulk', 'POST', {
-        withdrawal_ids: selectedIds,
+        withdrawal_ids: selectedApproveIds,
         admin_password: password,
         totp_code: totp,
       })
@@ -179,7 +190,30 @@ export function PayoutQueue({ data, paused, onChanged }: Props) {
     },
   })
 
-  return <TronCard title="TRX payout queue" subtitle="Manual review queue. Approving only moves a payout to Approved — nothing is sent on-chain from here.">
+  const sendItems = (targets: TronItem[], title: string) => setPending({
+    title,
+    description: `Send ${targets.length} TRX payout${targets.length === 1 ? '' : 's'} on-chain now. Each payout is re-checked right before signing (kill switch, rate and deviation, wallet balance, caps and blocklist). A confirmed transfer cannot be undone.`,
+    confirmLabel: targets.length === 1 ? 'Send TRX' : `Send ${targets.length}`,
+    danger: true,
+    run: async ({ password, totp }) => {
+      const result = await sendAdminJson<{ summary: { sent: number; processing: number; failed: number } }>('/api/admin/tron/payouts/send', 'POST', {
+        itemIds: targets.map((item) => item.id),
+        admin_password: password,
+        totp_code: totp,
+      })
+      setSelected(new Set())
+      const { sent, processing, failed } = result.summary
+      await onChanged(`TRX send: ${sent} sent, ${processing} awaiting confirmation, ${failed} not sent.`)
+    },
+  })
+
+  const bulkSend = () => {
+    const targets = items.filter((item) => canSend(item) && selected.has(item.withdrawal_id))
+    if (targets.length === 0) return
+    sendItems(targets, `Send ${targets.length} approved TRX payout${targets.length === 1 ? '' : 's'}`)
+  }
+
+  return <TronCard title="TRX payout queue" subtitle="Approve, reject or send approved payouts. Sending requires a fresh password and authenticator code; each payout is re-checked right before signing.">
     {paused && <div className="mb-3"><TronAlert tone="warning">TRX payouts are paused (kill switch on). New requests are blocked and the TRX tab is hidden for users.</TronAlert></div>}
 
     <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -209,13 +243,22 @@ export function PayoutQueue({ data, paused, onChanged }: Props) {
         <option value="new_address">New address</option>
         <option value="new_account">New account</option>
       </select>
-      <div className="flex items-center gap-2 sm:ml-auto">
+      <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
         <Button
           size="sm"
-          disabled={selectedIds.length === 0}
+          disabled={selectedApproveIds.length === 0}
           onClick={bulkApprove}
         >
-          Bulk approve{selectedIds.length > 0 ? ` (${selectedIds.length}/${MAX_BULK_APPROVE})` : ''}
+          Bulk approve{selectedApproveIds.length > 0 ? ` (${selectedApproveIds.length}/${MAX_BULK_APPROVE})` : ''}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={selectedSendCount === 0 || paused || selectedSendCount > sendMax}
+          title={paused ? 'TRX payouts are paused (kill switch on).' : selectedSendCount > sendMax ? `Select at most ${sendMax} approved payouts to send in one batch.` : undefined}
+          onClick={bulkSend}
+        >
+          Send approved{selectedSendCount > 0 ? ` (${selectedSendCount}/${sendMax})` : ''}
         </Button>
       </div>
     </div>
@@ -228,7 +271,7 @@ export function PayoutQueue({ data, paused, onChanged }: Props) {
           <th className="w-10 p-3">
             <input
               type="checkbox"
-              aria-label="Select all approvable payouts"
+              aria-label="Select all approvable or approved payouts"
               checked={selectedIds.length > 0 && selectedIds.every((id) => selected.has(id))}
               disabled={selectableIds.length === 0}
               onChange={toggleAll}
@@ -251,14 +294,14 @@ export function PayoutQueue({ data, paused, onChanged }: Props) {
             const finalTrx = item.final_trx_sun ? formatTrx(item.final_trx_sun) : null
             const rateMicro = item.final_ngn_per_trx_micro ?? item.quote_ngn_per_trx_micro
             const alreadyBlocked = blockedAddresses.has(item.address)
-            const selectable = canApprove(item)
+            const selectable = canSelect(item)
             return <tr key={item.id} className="border-b border-border align-top last:border-b-0">
               <td className="p-3">
                 <input
                   type="checkbox"
                   aria-label={`Select payout ${item.reference ?? item.withdrawal_id}`}
                   checked={selected.has(item.withdrawal_id) && selectable}
-                  disabled={!selectable || (!selected.has(item.withdrawal_id) && selected.size >= MAX_BULK_APPROVE)}
+                  disabled={!selectable || (!selected.has(item.withdrawal_id) && selected.size >= selectedLimit)}
                   onChange={() => toggle(item.withdrawal_id)}
                 />
               </td>
@@ -306,10 +349,14 @@ export function PayoutQueue({ data, paused, onChanged }: Props) {
               <td className="p-3">
                 <div className="flex flex-wrap gap-2">
                   {canApprove(item) && <Button size="sm" onClick={() => approve(item)}>Approve</Button>}
+                  {canSend(item) && <Button size="sm" disabled={paused} title={paused ? 'TRX payouts are paused (kill switch on).' : undefined} onClick={() => sendItems([item], 'Send TRX payout')}>Send</Button>}
+                  {canRetry(item) && <Button size="sm" variant="outline" disabled={paused} title={paused ? 'TRX payouts are paused (kill switch on).' : undefined} onClick={() => sendItems([item], 'Retry TRX payout')}>Retry</Button>}
                   {canReject(item) && <Button size="sm" variant="outline" onClick={() => reject(item)}>Reject</Button>}
                   {item.address && !alreadyBlocked && <Button size="sm" variant="ghost" onClick={() => block(item)}>Block address</Button>}
                 </div>
-                {status === 'approved' && withdrawalStatus === 'approved' && <p className="text-xs text-muted-foreground">Approved — waiting for sending.</p>}
+                {status === 'approved' && withdrawalStatus === 'approved' && <p className="text-xs text-muted-foreground">{paused ? 'Paused — resume payouts before sending.' : `${item.attempt_count > 0 ? `${item.attempt_count} failed attempt${item.attempt_count === 1 ? '' : 's'} so far. ` : ''}Approved — not sent yet.`}</p>}
+                {status === 'sending' && <p className="text-xs text-muted-foreground">Waiting for confirmation on chain ({item.attempt_count} attempt{item.attempt_count === 1 ? '' : 's'}).</p>}
+                {status === 'failed' && <p className="text-xs text-muted-foreground">Failed after {item.attempt_count} attempt{item.attempt_count === 1 ? '' : 's'}. Retry checks the chain for the previous transaction first.</p>}
                 {status === 'sent' && <p className="text-xs text-muted-foreground">Paid{withdrawalStatus === 'sent' ? '' : ' (withdrawal not marked sent)'}</p>}
               </td>
             </tr>
