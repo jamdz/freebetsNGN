@@ -43,6 +43,23 @@ export function decryptTotpSecret(ciphertext: string) {
 
 export function encryptTotpSecret(secret: string) { return encryptSecrets({ secret }) }
 
+// Enrollment secrets live in a short-lived encrypted cookie until the first code is confirmed,
+// because admin_users has no pending-secret column in the live schema.
+export const ADMIN_TOTP_PENDING_COOKIE = 'freebet_admin_totp_pending'
+export const ADMIN_TOTP_PENDING_TTL_SECONDS = 10 * 60
+
+export function encryptPendingTotpSecret(secret: string, adminId: string, sessionHash: string) {
+  return encryptSecrets({ secret, admin_id: adminId, session_hash: sessionHash })
+}
+
+export function decryptPendingTotpSecret(ciphertext: string) {
+  const value = decryptSecrets(ciphertext)
+  if (typeof value.secret !== 'string' || typeof value.admin_id !== 'string' || typeof value.session_hash !== 'string') {
+    throw new Error('Invalid pending TOTP secret')
+  }
+  return { secret: value.secret, adminId: value.admin_id, sessionHash: value.session_hash }
+}
+
 export function currentAdminIdentity(cookie: string | null | undefined) {
   const email = getAdminEmail(cookie)
   const tokenHash = getAdminTokenHash(cookie)
