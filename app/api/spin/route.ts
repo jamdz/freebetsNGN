@@ -5,11 +5,11 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { queueNotification } from '@/lib/notifications'
 import {
   AGE_ELIGIBILITY_REASON,
-  evaluateSpinAvailability,
-  interpretSpinRpcResult,
   isAgeEligibleForMonetaryPrize,
+  parseSpinRpcResult,
+  resolveSpinPageState,
   segmentIndexForSpin,
-} from '@/lib/spin/rules'
+} from '@/lib/spin'
 
 const bodySchema = z.object({ event_id: z.string().uuid() }).strict()
 const mask = (value: string | null) => value ? `${value.slice(0, 3)}***` : '***'
@@ -17,6 +17,7 @@ const mask = (value: string | null) => value ? `${value.slice(0, 3)}***` : '***'
 const HISTORY_COLUMNS = 'id,event_id,outcome,amount_naira,spin_index,winner_number,created_at'
 const WINNER_COLUMNS = 'id,amount_naira,created_at,user:profiles!spin_results_user_id_fkey(nickname)'
 const EVENT_COLUMNS = 'id,name,status,starts_at,ends_at,spins_per_user,eligibility,is_active,cap_naira,awarded_naira'
+const RECENT_EVENT_WINDOW_MS = 14 * 24 * 60 * 60 * 1000
 
 export async function GET() {
   const client = await createClient()
@@ -24,7 +25,7 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const db = createAdminClient()
-  const { data: event, error } = await db
+  const { data: activeEvent, error } = await db
     .from('spin_events')
     .select(EVENT_COLUMNS)
     .eq('is_active', true)
@@ -33,6 +34,21 @@ export async function GET() {
     .limit(1)
     .maybeSingle()
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+
+  let event = activeEvent
+  if (!event) {
+    const windowStart = new Date(Date.now() - RECENT_EVENT_WINDOW_MS).toISOString()
+    const { data: recentEvent, error: recentError } = await db
+      .from('spin_events')
+      .select(EVENT_COLUMNS)
+      .in('status', ['cap_reached', 'ended'])
+      .gte('starts_at', windowStart)
+      .order('starts_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (recentError) return NextResponse.json({ error: recentError.message }, { status: 500 })
+    event = recentEvent
+  }
   if (!event) return NextResponse.json({ event: null, recent_winners: [], history: [], can_spin: false, reason: 'Not active' })
 
   const [userSpins, winners, qualification] = await Promise.all([
@@ -47,12 +63,15 @@ export async function GET() {
   if (qualification.error) return NextResponse.json({ error: qualification.error.message }, { status: 500 })
 
   const ageVerified = isAgeEligibleForMonetaryPrize()
-  const { canSpin, reason } = evaluateSpinAvailability({
-    event,
-    spinsUsed: userSpins.count ?? 0,
+  const pageState = resolveSpinPageState(event, {
     qualified: Boolean(qualification.data),
-    ageVerified,
+    spinsUsed: userSpins.count ?? 0,
+    now: Date.now(),
   })
+  // Prize spins stay gated on server-verified age eligibility, so never advertise a ready spin
+  // while that gate is closed.
+  const canSpin = pageState.canSpin && ageVerified
+  const reason = pageState.canSpin && !ageVerified ? AGE_ELIGIBILITY_REASON : pageState.reason
 
   return NextResponse.json({
     event: {
@@ -94,20 +113,17 @@ export async function POST(request: Request) {
   const { data, error } = await db.rpc('spin_user', { p_event_id: eventId, p_user_id: user.id })
   if (error) {
     console.error('[spin] spin_user rpc failed', { eventId, userId: user.id, message: error.message })
-    return NextResponse.json({ error: 'Unable to spin', code: 'spin_failed' }, { status: 500 })
+    return NextResponse.json({ error: 'Unable to spin' }, { status: 500 })
   }
 
-  const result = interpretSpinRpcResult(data)
+  const result = parseSpinRpcResult(data)
   if (!result.ok) {
-    if (result.kind === 'rejected') {
-      console.info('[spin] spin rejected', { eventId, userId: user.id, message: result.message })
-      return NextResponse.json({ error: result.message, code: 'spin_rejected' }, { status: result.status })
+    if (result.status === 502) {
+      console.error('[spin] invalid spin_user result', { eventId, userId: user.id, error: result.error })
+    } else {
+      console.info('[spin] spin rejected', { eventId, userId: user.id, message: result.error })
     }
-    console.error('[spin] invalid spin_user result', { eventId, userId: user.id, reason: result.message })
-    return NextResponse.json(
-      { error: 'The spin result could not be confirmed. Refresh to check your spin history.', code: 'spin_result_invalid' },
-      { status: 502 },
-    )
+    return NextResponse.json({ error: result.error }, { status: result.status })
   }
 
   const { data: event } = await db.from('spin_events').select('fixed_prizes').eq('id', eventId).maybeSingle()
@@ -115,10 +131,9 @@ export async function POST(request: Request) {
     outcome: result.outcome,
     amountNaira: result.amountNaira,
     fixedPrizes: event?.fixed_prizes ?? null,
-    spinIndex: result.spinIndex,
   })
 
-  if (result.outcome === 'win') {
+  if (result.outcome === 'win' && result.notifyEmail) {
     try {
       await queueNotification('spin_win', user.id, { event_id: eventId, amount_naira: result.amountNaira })
     } catch (notificationError) {
@@ -130,6 +145,6 @@ export async function POST(request: Request) {
     outcome: result.outcome,
     amountNaira: result.outcome === 'win' ? result.amountNaira : undefined,
     segmentIndex,
-    spinIndex: result.spinIndex,
+    spinIndex: null,
   })
 }
