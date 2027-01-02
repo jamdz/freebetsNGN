@@ -27,6 +27,38 @@ export function computeWorstCasePayout(input: { fixedPrizes: unknown; winnersTar
   return prizes.reduce((total, prize) => total + prize, 0) + randomTotal
 }
 
+export function spinLedgerReference(resultId: unknown): string {
+  return `spin:${String(resultId ?? '')}`
+}
+
+// Winnings are credited by spin_user as `available` spin ledger rows, so pending rows only exist
+// when a credit has not been settled yet; winning results without any ledger row are also outstanding.
+export function computeOutstandingToSettle(results: unknown, ledger: unknown): number {
+  const resultRows = Array.isArray(results) ? (results as { id?: unknown; outcome?: unknown; amount_naira?: unknown }[]) : []
+  const ledgerRows = Array.isArray(ledger) ? (ledger as { status?: unknown; source_reference?: unknown; amount_naira?: unknown }[]) : []
+  const referenced = new Set<string>()
+  let pendingTotal = 0
+
+  for (const row of ledgerRows) {
+    const reference = typeof row?.source_reference === 'string' ? row.source_reference : ''
+    if (!reference) continue
+    referenced.add(reference)
+    if (row.status !== 'pending') continue
+    const amount = Number(row.amount_naira)
+    if (Number.isFinite(amount) && amount > 0) pendingTotal += amount
+  }
+
+  let uncreditedTotal = 0
+  for (const result of resultRows) {
+    if (result?.outcome !== 'win' || result.id === null || result.id === undefined) continue
+    if (referenced.has(spinLedgerReference(result.id))) continue
+    const amount = Number(result.amount_naira)
+    if (Number.isFinite(amount) && amount > 0) uncreditedTotal += amount
+  }
+
+  return Math.round((pendingTotal + uncreditedTotal) * 100) / 100
+}
+
 export type ActivationCheck =
   | { allowed: true }
   | { allowed: false; error: string }

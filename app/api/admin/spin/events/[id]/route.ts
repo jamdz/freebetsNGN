@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { requireAdminApi, serverError, writeAudit } from '@/lib/admin-api'
-import { computeWorstCasePayout, evaluateEventActivation, nicknameFromEmbed } from '@/lib/spin/admin-rules'
+import { computeOutstandingToSettle, computeWorstCasePayout, evaluateEventActivation, nicknameFromEmbed, spinLedgerReference } from '@/lib/spin/admin-rules'
 
 const eventIdSchema = z.string().uuid()
 const EVENT_COLUMNS = 'id,name,status,is_active,starts_at,ends_at,spins_per_user,eligibility,winners_target,fixed_prizes,random_min,random_max,win_chance,cap_naira,awarded_naira,notify_email'
@@ -24,6 +24,20 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const rows = results.data ?? []
   const winners = rows.filter((row: any) => row.outcome === 'win')
   const awarded = Number(event.data.awarded_naira ?? 0)
+
+  // Outstanding is the real unsettled amount for this event's results: pending `spin` wallet_ledger
+  // credits plus winning results that have no ledger row at all (spin_user credits as `available`).
+  let ledgerRows: unknown[] = []
+  if (rows.length > 0) {
+    const ledgerResult = await auth.supabase
+      .from('wallet_ledger')
+      .select('amount_naira,status,source_reference')
+      .eq('type', 'spin')
+      .in('source_reference', rows.map((row: any) => spinLedgerReference(row.id)))
+    if (ledgerResult.error) return serverError()
+    ledgerRows = ledgerResult.data ?? []
+  }
+
   return Response.json({
     event: event.data,
     monitor: {
@@ -37,7 +51,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
         winnersTarget: event.data.winners_target,
         randomMax: event.data.random_max,
       }),
-      outstanding_to_settle: 0,
+      outstanding_to_settle: computeOutstandingToSettle(rows, ledgerRows),
     },
     winners: winners.map((row: any) => ({
       id: row.id,
