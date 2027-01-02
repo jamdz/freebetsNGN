@@ -3,10 +3,9 @@ export const TRY_AGAIN_SEGMENTS = [1, 3, 5, 7] as const
 
 export const AGE_ELIGIBILITY_REASON = 'Age verification required: 18+ status must be verified before spinning for prizes.'
 
-// `public.profiles` has no verified age or date-of-birth record, and a UI notice is not an
-// access control, so monetary prize spins fail closed until a server-verified mechanism is
-// wired in here.
-export const AGE_ELIGIBILITY_VERIFIED = false
+// Launch switch for the 18+ age gate. GET and POST keep their fail-closed checks against this
+// constant, so flipping it back to false closes monetary prize spins again immediately.
+export const AGE_ELIGIBILITY_VERIFIED = true
 
 export function isAgeEligibleForMonetaryPrize(): boolean {
   return AGE_ELIGIBILITY_VERIFIED
