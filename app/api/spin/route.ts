@@ -10,6 +10,7 @@ import {
   resolveSpinPageState,
   segmentIndexForSpin,
 } from '@/lib/spin'
+import { approximateIp, buildSpinDeviceFingerprint, deviceHashFromSignals } from '@/lib/spin/admin-rules'
 
 const bodySchema = z.object({ event_id: z.string().uuid() }).strict()
 const mask = (value: string | null) => value ? `${value.slice(0, 3)}***` : '***'
@@ -112,6 +113,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: AGE_ELIGIBILITY_REASON, code: 'age_verification_required' }, { status: 403 })
   }
 
+  const deviceHash = deviceHashFromSignals({
+    userAgent: request.headers.get('user-agent'),
+    fingerprint: request.headers.get('x-device-fingerprint'),
+  })
+  const forwardedIp = request.headers.get('x-real-ip')?.trim() || request.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim()
+  const ip = approximateIp(forwardedIp)
+
   const db = createAdminClient()
   const { data, error } = await db.rpc('spin_user', { p_event_id: eventId, p_user_id: user.id })
   if (error) {
@@ -127,6 +135,29 @@ export async function POST(request: Request) {
       console.info('[spin] spin rejected', { eventId, userId: user.id, message: result.error })
     }
     return NextResponse.json({ error: result.error }, { status: result.status })
+  }
+
+  try {
+    const { data: spinRow, error: spinRowError } = await db
+      .from('spin_results')
+      .select('id')
+      .eq('event_id', eventId)
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (spinRowError || !spinRow?.id) {
+      console.error('[spin] device signal skipped, spin result not found', { eventId, userId: user.id, message: spinRowError?.message })
+    } else {
+      const { error: deviceError } = await db.from('devices').upsert({
+        user_id: user.id,
+        fingerprint: buildSpinDeviceFingerprint({ spinId: spinRow.id, deviceHash, approximateIp: ip }),
+        last_seen_at: new Date().toISOString(),
+      }, { onConflict: 'user_id,fingerprint' })
+      if (deviceError) console.error('[spin] device signal save failed', { eventId, userId: user.id, message: deviceError.message })
+    }
+  } catch (deviceSignalError) {
+    console.error('[spin] device signal save threw', { eventId, userId: user.id, error: deviceSignalError })
   }
 
   const { data: event } = await db.from('spin_events').select('fixed_prizes').eq('id', eventId).maybeSingle()

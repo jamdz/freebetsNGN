@@ -1,11 +1,11 @@
 import { z } from 'zod'
 import { requireAdminApi, serverError, writeAudit } from '@/lib/admin-api'
-import { computeWorstCasePayout, evaluateEventActivation, nicknameFromEmbed } from '@/lib/spin/admin-rules'
+import { FRAUD_RECENT_LIMIT, buildFraudRows, computeWorstCasePayout, evaluateEventActivation, nicknameFromEmbed } from '@/lib/spin/admin-rules'
 
 const eventIdSchema = z.string().uuid()
 const EVENT_COLUMNS = 'id,name,status,is_active,starts_at,ends_at,spins_per_user,eligibility,winners_target,fixed_prizes,random_min,random_max,win_chance,cap_naira,awarded_naira,notify_email'
 const DUPLICATE_COLUMNS = 'name,starts_at,ends_at,spins_per_user,eligibility,winners_target,fixed_prizes,random_min,random_max,win_chance,cap_naira,notify_email'
-const RESULT_COLUMNS = 'id,amount_naira,outcome,created_at,user:profiles!spin_results_user_id_fkey(nickname)'
+const RESULT_COLUMNS = 'id,user_id,amount_naira,outcome,created_at,user:profiles!spin_results_user_id_fkey(nickname)'
 
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireAdminApi()
@@ -24,6 +24,14 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const rows = results.data ?? []
   const winners = rows.filter((row: any) => row.outcome === 'win')
   const awarded = Number(event.data.awarded_naira ?? 0)
+  const recentSpins = rows.slice(0, FRAUD_RECENT_LIMIT)
+  const fraudUserIds = [...new Set(recentSpins.map((row: any) => row.user_id).filter((value: unknown): value is string => typeof value === 'string'))]
+  let deviceRows: any[] = []
+  if (fraudUserIds.length) {
+    const devices = await auth.supabase.from('devices').select('user_id,fingerprint').in('user_id', fraudUserIds)
+    if (devices.error) return serverError()
+    deviceRows = devices.data ?? []
+  }
   return Response.json({
     event: event.data,
     monitor: {
@@ -45,6 +53,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
       created_at: row.created_at,
       nickname: nicknameFromEmbed(row.user),
     })),
+    fraud: buildFraudRows(recentSpins, deviceRows),
   })
 }
 
