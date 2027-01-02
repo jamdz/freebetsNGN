@@ -32,7 +32,9 @@ export async function GET(request: Request) {
   }
 
   if (resource === 'home' || resource === 'fixtures') {
-    const fixturesQuery = supabase.from('fixtures').select('id, competition_id, home_team_id, away_team_id, kickoff_at, status, home_goals, away_goals, competitions(id, name, country), home_team:teams!fixtures_home_team_id_fkey(id, name), away_team:teams!fixtures_away_team_id_fkey(id, name)').order('kickoff_at').limit(100)
+    let fixturesQuery = supabase.from('fixtures').select('id, competition_id, home_team_id, away_team_id, kickoff_at, status, home_goals, away_goals, competitions(id, name, country), home_team:teams!fixtures_home_team_id_fkey(id, name), away_team:teams!fixtures_away_team_id_fkey(id, name)').order('kickoff_at').limit(100)
+    // The user fixtures list only shows fixtures that can still be predicted: not started, settled, or voided.
+    if (resource === 'fixtures') fixturesQuery = fixturesQuery.eq('status', 'scheduled').gt('kickoff_at', now)
     const predictionsQuery = gameweek ? supabase.from('predictions').select('fixture_id, outcome, home_goals, away_goals, booster, points_awarded, result').eq('user_id', user.id).eq('gameweek_id', gameweek.id) : Promise.resolve({ data: [], error: null })
     const [fixturesResult, predictionsResult] = await Promise.all([fixturesQuery, predictionsQuery])
     if (fixturesResult.error) return failure('Unable to load fixtures', fixturesResult.error)
