@@ -22,12 +22,15 @@ registerHooks({
 const route = await import('../app/api/admin/spin/events/[id]/route.ts')
 const {
   MISSING_NICKNAME_LABEL,
+  computeOutstandingToSettle,
   computeWorstCasePayout,
   evaluateEventActivation,
   maskNickname,
   nicknameFromEmbed,
   safeFixedPrizes,
+  spinLedgerReference,
 } = await import('../lib/spin/admin-rules.ts')
+const { buildCreateSpinEventPayload, emptySpinEventForm } = await import('../lib/spin/create-event.ts')
 
 const EVENT_ID = '11111111-1111-4111-8111-111111111111'
 
@@ -35,6 +38,7 @@ function chain(result) {
   const builder = {
     select: () => builder,
     eq: () => builder,
+    in: () => builder,
     order: () => builder,
     limit: () => builder,
     maybeSingle: async () => result,
@@ -46,8 +50,8 @@ function chain(result) {
   return builder
 }
 
-function createFakeSupabase({ event = null, results = [], winnerCount = 0, tickError = null } = {}) {
-  const calls = { updates: [], ticks: 0 }
+function createFakeSupabase({ event = null, results = [], ledger = [], winnerCount = 0, tickError = null } = {}) {
+  const calls = { updates: [], ticks: 0, ledgerFilters: null }
   return {
     calls,
     from(table) {
@@ -63,6 +67,22 @@ function createFakeSupabase({ event = null, results = [], winnerCount = 0, tickE
       if (table === 'spin_results') {
         return {
           select: (_columns, options) => chain(options?.head ? { data: null, count: winnerCount, error: null } : { data: results, error: null }),
+        }
+      }
+      if (table === 'wallet_ledger') {
+        return {
+          select: () => {
+            const builder = chain({ data: ledger, error: null })
+            builder.eq = (column, value) => {
+              calls.ledgerFilters = { ...calls.ledgerFilters, [column]: value }
+              return builder
+            }
+            builder.in = (column, values) => {
+              calls.ledgerFilters = { ...calls.ledgerFilters, [column]: values }
+              return builder
+            }
+            return builder
+          },
         }
       }
       throw new Error(`unexpected table ${table}`)
@@ -191,6 +211,132 @@ test('malformed fixed_prizes does not crash the monitor calculation', async () =
   const partial = await getEvent()
   assert.equal(partial.status, 200)
   assert.equal((await partial.json()).monitor.worst_case_payout, 6000)
+})
+
+test('ended event cannot be reactivated', async () => {
+  const supabase = createFakeSupabase({ event: baseEvent({ status: 'ended', is_active: false }) })
+  withSupabase(supabase)
+  const response = await patchEvent('activate')
+  assert.equal(response.status, 409)
+  const payload = await response.json()
+  assert.match(payload.error, /ended/i)
+  assert.equal(supabase.calls.updates.length, 0)
+  assert.equal(supabase.calls.ticks, 0)
+})
+
+test('outstanding_to_settle is 0 when every winning spin has an available ledger credit', async () => {
+  const results = [
+    { id: 'r1', amount_naira: 5000, outcome: 'win', created_at: '2027-01-01T00:00:00.000Z', user: { nickname: 'Ada' } },
+    { id: 'r2', amount_naira: 0, outcome: 'try_again', created_at: '2027-01-01T00:01:00.000Z', user: { nickname: 'Bola' } },
+  ]
+  const ledger = [{ amount_naira: 5000, status: 'available', source_reference: 'spin:r1' }]
+  const supabase = createFakeSupabase({ event: baseEvent(), results, ledger })
+  withSupabase(supabase)
+  const response = await getEvent()
+  assert.equal(response.status, 200)
+  const payload = await response.json()
+  assert.equal(payload.monitor.outstanding_to_settle, 0)
+  assert.equal(supabase.calls.ledgerFilters.type, 'spin')
+  assert.deepEqual(supabase.calls.ledgerFilters.source_reference, ['spin:r1', 'spin:r2'])
+})
+
+test('outstanding_to_settle sums pending spin credits and winning results without a ledger row', async () => {
+  const results = [
+    { id: 'r1', amount_naira: 5000, outcome: 'win', created_at: '2027-01-01T00:00:00.000Z', user: { nickname: 'Ada' } },
+    { id: 'r2', amount_naira: 1000, outcome: 'win', created_at: '2027-01-01T00:01:00.000Z', user: { nickname: 'Bola' } },
+    { id: 'r3', amount_naira: 2500, outcome: 'win', created_at: '2027-01-01T00:02:00.000Z', user: { nickname: 'Chidi' } },
+    { id: 'r4', amount_naira: 0, outcome: 'try_again', created_at: '2027-01-01T00:03:00.000Z', user: { nickname: 'Dara' } },
+  ]
+  const ledger = [
+    { amount_naira: 5000, status: 'available', source_reference: 'spin:r1' },
+    { amount_naira: 1000, status: 'pending', source_reference: 'spin:r2' },
+  ]
+  withSupabase(createFakeSupabase({ event: baseEvent(), results, ledger }))
+  const response = await getEvent()
+  assert.equal(response.status, 200)
+  const payload = await response.json()
+  assert.equal(payload.monitor.outstanding_to_settle, 3500)
+  assert.equal(payload.monitor.winners_count, 3)
+})
+
+test('create event payload matches the POST schema exactly', () => {
+  const result = buildCreateSpinEventPayload({
+    name: '  Easter Spin  ',
+    starts_at: '2027-04-01T10:00',
+    ends_at: '2027-04-02T10:00',
+    spins_per_user: '2',
+    eligibility: 'all',
+    winners_target: '5',
+    fixed_prizes: ['1000', '5000', '10000'],
+    random_min: '100',
+    random_max: '1000',
+    win_chance: '0.02',
+    cap_naira: '50000',
+    notify_email: false,
+  })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.payload, {
+    name: 'Easter Spin',
+    starts_at: '2027-04-01T09:00:00.000Z',
+    ends_at: '2027-04-02T09:00:00.000Z',
+    spins_per_user: 2,
+    eligibility: 'all',
+    winners_target: 5,
+    fixed_prizes: [1000, 5000, 10000],
+    random_min: 100,
+    random_max: 1000,
+    win_chance: 0.02,
+    cap_naira: 50000,
+    notify_email: false,
+  })
+
+  const withoutEnd = buildCreateSpinEventPayload({
+    ...emptySpinEventForm(),
+    name: 'No end date',
+    starts_at: '2027-04-01T10:00',
+    fixed_prizes: ['100', '200', '300'],
+    cap_naira: '5000',
+  })
+  assert.equal(withoutEnd.ok, true)
+  assert.equal('ends_at' in withoutEnd.payload, false)
+})
+
+test('create event validation enforces range, multiples of 10, and end after start', () => {
+  const base = {
+    ...emptySpinEventForm(),
+    name: 'Lucky Spin',
+    starts_at: '2027-04-01T10:00',
+    fixed_prizes: ['1000', '2000', '3000'],
+    cap_naira: '20000',
+  }
+
+  const badRange = buildCreateSpinEventPayload({ ...base, random_min: '2000', random_max: '1000' })
+  assert.equal(badRange.ok, false)
+  assert.ok(badRange.errors.some((error) => /must not exceed/.test(error)))
+
+  const badStep = buildCreateSpinEventPayload({ ...base, random_min: '105' })
+  assert.equal(badStep.ok, false)
+  assert.ok(badStep.errors.some((error) => /multiple of 10/.test(error)))
+
+  const badEnd = buildCreateSpinEventPayload({ ...base, ends_at: '2027-04-01T09:59' })
+  assert.equal(badEnd.ok, false)
+  assert.ok(badEnd.errors.some((error) => /after start time/.test(error)))
+
+  const missing = buildCreateSpinEventPayload(emptySpinEventForm())
+  assert.equal(missing.ok, false)
+  assert.ok(missing.errors.length > 0)
+})
+
+test('computeOutstandingToSettle tolerates malformed input', () => {
+  assert.equal(computeOutstandingToSettle(null, null), 0)
+  assert.equal(spinLedgerReference('r1'), 'spin:r1')
+  assert.equal(
+    computeOutstandingToSettle(
+      [{ id: 'r1', outcome: 'win', amount_naira: '250.5' }, { id: 'r2', outcome: 'try_again', amount_naira: 100 }],
+      [{ status: 'pending', source_reference: 'spin:r9', amount_naira: 99.5 }],
+    ),
+    350,
+  )
 })
 
 test('admin rule helpers handle edge cases directly', () => {
