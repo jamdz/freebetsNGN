@@ -137,6 +137,60 @@ export function historyOutcomeLabel(outcome: string | null | undefined, amountNa
   return 'No win'
 }
 
+export type WheelSegment = { label: string; amountNaira?: number }
+
+export type SpinWheelEventConfig = {
+  fixed_prizes?: unknown
+  random_min?: unknown
+  random_max?: unknown
+}
+
+const WHEEL_SEGMENT_COUNT = 8
+const FALLBACK_PRIZE_LABEL = 'Prize'
+const TRY_AGAIN_LABEL = 'Try again'
+
+function readWheelAmount(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : null
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+  }
+  return null
+}
+
+function formatNaira(amount: number): string {
+  return `₦${amount.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
+}
+
+function fallbackWheelSegments(): WheelSegment[] {
+  return Array.from({ length: WHEEL_SEGMENT_COUNT }, (_, index) => ({
+    label: (TRY_AGAIN_SEGMENTS as readonly number[]).includes(index) ? TRY_AGAIN_LABEL : FALLBACK_PRIZE_LABEL,
+  }))
+}
+
+// Labels only ever reflect prize values present on the event; unconfigured or malformed values
+// fall back to the generic "Prize" label instead of inventing an amount.
+export function buildWheelSegments(event: SpinWheelEventConfig | null | undefined): WheelSegment[] {
+  const segments = fallbackWheelSegments()
+  if (!event || typeof event !== 'object') return segments
+
+  const fixedPrizes = Array.isArray(event.fixed_prizes) ? event.fixed_prizes : []
+  PRIZE_SEGMENTS.forEach((segmentIndex, prizeIndex) => {
+    if (prizeIndex < 3) {
+      const amount = readWheelAmount(fixedPrizes[prizeIndex])
+      if (amount !== null) segments[segmentIndex] = { label: formatNaira(amount), amountNaira: amount }
+      return
+    }
+    const randomMin = readWheelAmount(event.random_min)
+    const randomMax = readWheelAmount(event.random_max)
+    if (randomMin !== null && randomMax !== null && randomMin <= randomMax) {
+      segments[segmentIndex] = { label: `${formatNaira(randomMin)}–${formatNaira(randomMax)}` }
+    }
+  })
+
+  return segments
+}
+
 export function segmentIndexForSpin(input: {
   outcome: SpinOutcome
   amountNaira: number
