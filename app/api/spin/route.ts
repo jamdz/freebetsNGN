@@ -16,7 +16,7 @@ const mask = (value: string | null) => value ? `${value.slice(0, 3)}***` : '***'
 
 const HISTORY_COLUMNS = 'id,event_id,outcome,amount_naira,spin_index,winner_number,created_at'
 const WINNER_COLUMNS = 'id,amount_naira,created_at,user:profiles!spin_results_user_id_fkey(nickname)'
-const EVENT_COLUMNS = 'id,name,status,starts_at,ends_at,spins_per_user,eligibility,is_active,cap_naira,awarded_naira'
+const EVENT_COLUMNS = 'id,name,status,starts_at,ends_at,spins_per_user,eligibility,is_active,cap_naira,awarded_naira,fixed_prizes,random_min,random_max'
 const RECENT_EVENT_WINDOW_MS = 14 * 24 * 60 * 60 * 1000
 
 export async function GET() {
@@ -82,6 +82,9 @@ export async function GET() {
       ends_at: event.ends_at,
       spins_per_user: event.spins_per_user,
       eligibility: event.eligibility,
+      fixed_prizes: event.fixed_prizes,
+      random_min: event.random_min,
+      random_max: event.random_max,
       spins_used: userSpins.count ?? 0,
     },
     can_spin: canSpin,
